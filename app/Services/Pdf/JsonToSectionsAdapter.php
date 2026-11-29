@@ -13,6 +13,7 @@
 namespace App\Services\Pdf;
 
 use App\DataMapper\InvoiceItem;
+use App\Models\PurchaseOrder;
 
 /**
  * Converts JSON-based visual designer output to PdfBuilder sections format
@@ -457,6 +458,26 @@ class JsonToSectionsAdapter
      */
     private function convertClientShippingInfoBlock(array $block): array
     {
+        if ($this->service->config->entity instanceof PurchaseOrder) {
+            if (isset($block['properties']['fieldConfigs'])) {
+                foreach ($block['properties']['fieldConfigs'] as $index => $field_config) {
+                    $block['properties']['fieldConfigs'][$index]['variable'] = str_replace(
+                        '$client.name',
+                        '$shipping.recipient',
+                        $field_config['variable'] ?? ''
+                    );
+                }
+            }
+
+            if (isset($block['properties']['content'])) {
+                $block['properties']['content'] = str_replace(
+                    '$client.name',
+                    '$shipping.recipient',
+                    $block['properties']['content']
+                );
+            }
+        }
+
         return $this->convertClientInfoBlock($block);
     }
 
@@ -1115,7 +1136,7 @@ class JsonToSectionsAdapter
             case 'tax_rate1':
                 $lineTaxLabel = LineTaxLabelResolver::resolve(
                     $item,
-                    $this->service->company->country()->iso_3166_2,
+                    $this->service->company->country()->iso_3166_2 ?? 'US',
                     fn (float $rate): string => $this->service->config->formatValueNoTrailingZeroes($rate)
                 );
 

@@ -1125,7 +1125,7 @@ class PdfBuilder
             if (isset($item->tax_rate1)) {
                 $line_tax_label = LineTaxLabelResolver::resolve(
                     $item,
-                    $this->service->company->country()->iso_3166_2,
+                    $this->service->company->country()->iso_3166_2 ?? 'US',
                     fn (float $rate): string => $this->service->config->formatValueNoTrailingZeroes($rate)
                 );
 
@@ -2007,7 +2007,13 @@ class PdfBuilder
     {
         $elements = [];
 
-        if (!$this->service->config->client || $this->service->document_type == PdfService::DELIVERY_NOTE) {
+        $is_purchase_order = $this->service->document_type === PdfService::PURCHASE_ORDER;
+
+        if ((!$is_purchase_order && !$this->service->config->client) || $this->service->document_type == PdfService::DELIVERY_NOTE) {
+            return $elements;
+        }
+
+        if ($is_purchase_order && empty($this->service->html_variables['values']['$client.shipping_address1'])) {
             return $elements;
         }
 
@@ -2015,10 +2021,9 @@ class PdfBuilder
             ['element' => 'div', 'content' => ctrans('texts.shipping_address'), 'properties' => ['data-ref' => 'shipping_address-label', 'style' => 'font-weight: bold; text-transform: uppercase']],
         ];
 
-        // A purchase order has no client details section, so without the client's name the vendor would get an address with no
-        // recipient (drop-shipping). Invoices and quotes already name the client in their client details section.
-        if ($this->service->document_type == PdfService::PURCHASE_ORDER) {
-            $elements[] = ['element' => 'div', 'content' => $this->service->html_variables['values']['$client.name'], 'show_empty' => false, 'properties' => ['data-ref' => 'shipping_address-client.name']];
+        // Purchase orders name the recipient of the resolved shipping address.
+        if ($is_purchase_order) {
+            $elements[] = ['element' => 'div', 'content' => $this->service->html_variables['values']['$shipping.recipient'] ?? $this->service->html_variables['values']['$client.name'] ?? '', 'show_empty' => false, 'properties' => ['data-ref' => 'shipping_address-client.name']];
         }
 
         $elements = [

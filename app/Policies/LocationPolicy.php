@@ -27,6 +27,33 @@ class LocationPolicy extends EntityPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin() || $user->hasPermission('create_vendor') || $user->hasPermission('create_client') || $user->hasPermission('create_all');
+        return $user->isAdmin() || 
+        $user->hasPermission('create_vendor') || 
+        $user->hasPermission('create_client') || 
+        $user->hasPermission('create_all');
+    }
+
+    public function view(User $user, $entity): bool
+    {
+        if ($entity->company_id != $user->companyId()) {
+            return false;
+        }
+
+        $owner = $entity->vendor ?? $entity->client;
+
+        return parent::view($user, $entity)
+            || ($owner && $user->can('view', $owner));
+    }
+
+    public function edit(User $user, $entity): bool
+    {
+        if ($entity->company_id != $user->companyId()) {
+            return false;
+        }
+
+        $owner = $entity->vendor ?? $entity->client;
+
+        return parent::edit($user, $entity)
+            || ($owner && $user->can('edit', $owner));
     }
 }

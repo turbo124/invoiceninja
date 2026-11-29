@@ -209,6 +209,15 @@ class PdfConfiguration
             $variables[$property] = $value;
         }
 
+        $legacy_vendor_details = array_values(array_diff(
+            $default['vendor_details'],
+            ['$vendor.location_name']
+        ));
+
+        if (($variables['vendor_details'] ?? null) === $legacy_vendor_details) {
+            $variables['vendor_details'] = $default['vendor_details'];
+        }
+
         $this->pdf_variables = $variables;
 
         return $this;

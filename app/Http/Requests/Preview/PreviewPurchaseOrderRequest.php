@@ -50,6 +50,9 @@ class PreviewPurchaseOrderRequest extends Request
 
         $rules['number'] = ['nullable'];
         $rules['vendor_id'] = ['required', Rule::exists(Vendor::class, 'id')->where('is_deleted', 0)->where('company_id', $user->company()->id)];
+        $rules['client_id'] = ['sometimes', 'nullable', 'integer', Rule::exists('clients', 'id')->where('company_id', $user->companyId())];
+        $rules['entity_id'] = ['sometimes', 'nullable', 'integer', Rule::exists('purchase_orders', 'id')->where('company_id', $user->companyId())->where('vendor_id', $this->vendor_id)];
+        $rules['location_id'] = ['nullable', 'sometimes', 'bail', Rule::exists('locations', 'id')->where('company_id', $user->companyId())->where('vendor_id', $this->vendor_id)];
 
         return $rules;
     }

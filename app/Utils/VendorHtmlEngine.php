@@ -123,6 +123,8 @@ class VendorHtmlEngine
         App::setLocale($this->vendor->locale());
         $t->replace(Ninja::transformTranslations($this->settings));
 
+        $location_data = $this->entity->service()->location();
+
         $data = [];
         $data['$global_margin'] = ['value' => '6.35mm', 'label' => ''];
         $data['$tax'] = ['value' => '', 'label' => ctrans('texts.tax')];
@@ -136,9 +138,9 @@ class VendorHtmlEngine
         $data['$line_tax_values'] = ['value' => $this->lineTaxValues(), 'label' => ctrans('texts.taxes')];
         $data['$date'] = ['value' => $this->translateDate($this->entity->date, $this->company->date_format(), $this->vendor->locale()) ?: '&nbsp;', 'label' => ctrans('texts.date')];
 
-        $data['$show_shipping_address'] = ['value' => strlen($this->entity->client->shipping_address1 ?? '') > 0 && $this->settings->show_shipping_address ? 'flex' : 'none', 'label' => ''];
-        $data['$show_shipping_address_block'] = ['value' => strlen($this->entity->client->shipping_address1 ?? '') > 0 && $this->settings->show_shipping_address ? 'block' : 'none', 'label' => ''];
-        $data['$show_shipping_address_visibility'] = ['value' => strlen($this->entity->client->shipping_address1 ?? '') > 0 && $this->settings->show_shipping_address ? 1 : 0, 'label' => ''];
+        $data['$show_shipping_address'] = ['value' => $location_data['shipping_exists'] && $this->settings->show_shipping_address ? 'flex' : 'none', 'label' => ''];
+        $data['$show_shipping_address_block'] = ['value' => $location_data['shipping_exists'] && $this->settings->show_shipping_address ? 'block' : 'none', 'label' => ''];
+        $data['$show_shipping_address_visibility'] = ['value' => $location_data['shipping_exists'] && $this->settings->show_shipping_address ? 1 : 0, 'label' => ''];
 
         $data['$due_date'] = ['value' => $this->translateDate($this->entity->due_date, $this->company->date_format(), $this->vendor->locale()) ?: '&nbsp;', 'label' => ctrans('texts.due_date')];
 
@@ -258,15 +260,15 @@ class VendorHtmlEngine
         $data['$vendor.custom2'] = &$data['$vendor2'];
         $data['$vendor.custom3'] = &$data['$vendor3'];
         $data['$vendor.custom4'] = &$data['$vendor4'];
-        $data['$address1'] = ['value' => $this->vendor->address1 ?: '&nbsp;', 'label' => ctrans('texts.address1')];
-        $data['$address2'] = ['value' => $this->vendor->address2 ?: '&nbsp;', 'label' => ctrans('texts.address2')];
+        $data['$address1'] = ['value' => $location_data['address1'] ?: '&nbsp;', 'label' => ctrans('texts.address1')];
+        $data['$address2'] = ['value' => $location_data['address2'] ?: '&nbsp;', 'label' => ctrans('texts.address2')];
         $data['$id_number'] = ['value' => $this->vendor->id_number ?: '&nbsp;', 'label' => ctrans('texts.id_number')];
         $data['$vendor.number'] = ['value' => $this->vendor->number ?: '&nbsp;', 'label' => ctrans('texts.number')];
         $data['$vat_number'] = ['value' => $this->vendor->vat_number ?: '&nbsp;', 'label' => ctrans('texts.vat_number')];
         $data['$website'] = ['value' => $this->vendor->present()->website() ?: '&nbsp;', 'label' => ctrans('texts.website')];
         $data['$phone'] = ['value' => $this->vendor->present()->phone() ?: '&nbsp;', 'label' => ctrans('texts.phone')];
-        $data['$country'] = ['value' => isset($this->vendor->country->name) ? ctrans('texts.country_' . $this->vendor->country->name) : '', 'label' => ctrans('texts.country')];
-        $data['$country_2'] = ['value' => isset($this->vendor->country) ? $this->vendor->country->iso_3166_2 : '', 'label' => ctrans('texts.country')];
+        $data['$country'] = ['value' => $location_data['country_name'] ? ctrans('texts.country_' . $location_data['country_name']) : '', 'label' => ctrans('texts.country')];
+        $data['$country_2'] = ['value' => $location_data['country_code'], 'label' => ctrans('texts.country')];
         $data['$email'] = ['value' => isset($this->contact) ? $this->contact->email : 'no contact email on record', 'label' => ctrans('texts.email')];
 
         if (str_contains($data['$email']['value'], 'example.com')) {
@@ -279,21 +281,22 @@ class VendorHtmlEngine
 
         $data['$vendor.address1'] = &$data['$address1'];
         $data['$vendor.address2'] = &$data['$address2'];
-        $data['$vendor_address'] = ['value' => $this->vendor->present()->address() ?: '&nbsp;', 'label' => ctrans('texts.address')];
+        $data['$vendor_address'] = ['value' => $location_data['address'] ?: '&nbsp;', 'label' => ctrans('texts.address')];
         $data['$vendor.address'] = &$data['$vendor_address'];
-        $data['$vendor.postal_code'] = ['value' => $this->vendor->postal_code ?: '&nbsp;', 'label' => ctrans('texts.postal_code')];
+        $data['$vendor.postal_code'] = ['value' => $location_data['postal_code'] ?: '&nbsp;', 'label' => ctrans('texts.postal_code')];
         $data['$vendor.public_notes'] = ['value' => $this->vendor->public_notes ?: '&nbsp;', 'label' => ctrans('texts.notes')];
-        $data['$vendor.city'] = ['value' => $this->vendor->city ?: '&nbsp;', 'label' => ctrans('texts.city')];
-        $data['$vendor.state'] = ['value' => $this->vendor->state ?: '&nbsp;', 'label' => ctrans('texts.state')];
+        $data['$vendor.city'] = ['value' => $location_data['city'] ?: '&nbsp;', 'label' => ctrans('texts.city')];
+        $data['$vendor.state'] = ['value' => $location_data['state'] ?: '&nbsp;', 'label' => ctrans('texts.state')];
+        $data['$vendor.location_name'] = ['value' => $location_data['location_name'], 'label' => ctrans('texts.location')];
         $data['$vendor.id_number'] = &$data['$id_number'];
         $data['$vendor.vat_number'] = &$data['$vat_number'];
         $data['$vendor.website'] = &$data['$website'];
         $data['$vendor.phone'] = &$data['$phone'];
-        $data['$city_state_postal'] = ['value' => $this->vendor->present()->cityStateZip($this->vendor->city, $this->vendor->state, $this->vendor->postal_code, false) ?: '&nbsp;', 'label' => ctrans('texts.city_state_postal')];
+        $data['$city_state_postal'] = ['value' => $this->vendor->present()->cityStateZip($location_data['city'], $location_data['state'], $location_data['postal_code'], false) ?: '&nbsp;', 'label' => ctrans('texts.city_state_postal')];
         $data['$vendor.city_state_postal'] = &$data['$city_state_postal'];
-        $data['$postal_city_state'] = ['value' => $this->vendor->present()->cityStateZip($this->vendor->city, $this->vendor->state, $this->vendor->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city_state')];
+        $data['$postal_city_state'] = ['value' => $this->vendor->present()->cityStateZip($location_data['city'], $location_data['state'], $location_data['postal_code'], true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city_state')];
         $data['$vendor.postal_city_state'] = &$data['$postal_city_state'];
-        $data['$postal_city'] = ['value' => $this->vendor->present()->cityStateZip($this->vendor->city, null, $this->vendor->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city')];
+        $data['$postal_city'] = ['value' => $this->vendor->present()->cityStateZip($location_data['city'], null, $location_data['postal_code'], true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city')];
         $data['$vendor.postal_city'] = &$data['$postal_city'];
         $data['$vendor.country'] = &$data['$country'];
         $data['$vendor.email'] = &$data['$email'];
@@ -460,9 +463,17 @@ class VendorHtmlEngine
 
         $data['$verifactu_qr_code'] = ['value' => '', 'label' => ''];
 
-        if ($this->entity->client()->exists()) {
+        $data['$shipping.recipient'] = ['value' => $location_data['shipping_recipient'], 'label' => ctrans('texts.name')];
+        $data['$client.shipping_location_name'] = ['value' => $location_data['shipping_location_name'], 'label' => ctrans('texts.shipping_location_name')];
+        $data['$client.shipping_address'] = ['value' => $location_data['shipping_address'], 'label' => ctrans('texts.shipping_address')];
+        $data['$client.shipping_address1'] = ['value' => $location_data['shipping_address1'], 'label' => ctrans('texts.shipping_address1')];
+        $data['$client.shipping_address2'] = ['value' => $location_data['shipping_address2'], 'label' => ctrans('texts.shipping_address2')];
+        $data['$client.shipping_city'] = ['value' => $location_data['shipping_city'], 'label' => ctrans('texts.shipping_city')];
+        $data['$client.shipping_state'] = ['value' => $location_data['shipping_state'], 'label' => ctrans('texts.shipping_state')];
+        $data['$client.shipping_postal_code'] = ['value' => $location_data['shipping_postal_code'], 'label' => ctrans('texts.shipping_postal_code')];
+        $data['$client.shipping_country'] = ['value' => $location_data['shipping_country_name'] ? ctrans('texts.country_' . $location_data['shipping_country_name']) : '', 'label' => ctrans('texts.shipping_country')];
 
-            // $locationData = $this->entity->client->locations()->first();
+        if ($this->entity->client()->exists()) {
 
             $data['$client1'] = ['value' => $this->helpers->formatCustomFieldValue($this->company->custom_fields, 'client1', $this->entity->client->custom_value1, $this->entity->client) ?: '&nbsp;', 'label' => $this->helpers->makeCustomField($this->company->custom_fields, 'client1')];
             $data['$client2'] = ['value' => $this->helpers->formatCustomFieldValue($this->company->custom_fields, 'client2', $this->entity->client->custom_value2, $this->entity->client) ?: '&nbsp;', 'label' => $this->helpers->makeCustomField($this->company->custom_fields, 'client2')];
@@ -478,43 +489,18 @@ class VendorHtmlEngine
             $data['$client.name'] = &$data['$client_name'];
             $data['$client'] = &$data['$client_name'];
 
-            $data['$client.shipping_location_name'] = ['value' => '', 'label' => ''];
-            $data['$client.shipping_address'] = ['value' => $this->entity->client->present()->shipping_address() ?: '&nbsp;', 'label' => ctrans('texts.shipping_address')];
-            $data['$client.shipping_address1'] = ['value' => $this->entity->client->shipping_address1 ?: '&nbsp;', 'label' => ctrans('texts.shipping_address1')];
-            $data['$client.shipping_address2'] = ['value' => $this->entity->client->shipping_address2 ?: '&nbsp;', 'label' => ctrans('texts.shipping_address2')];
-            $data['$client.shipping_city'] = ['value' => $this->entity->client->shipping_city ?: '&nbsp;', 'label' => ctrans('texts.shipping_city')];
-            $data['$client.shipping_state'] = ['value' => $this->entity->client->shipping_state ?: '&nbsp;', 'label' => ctrans('texts.shipping_state')];
-            $data['$client.shipping_postal_code'] = ['value' => $this->entity->client->shipping_postal_code ?: '&nbsp;', 'label' => ctrans('texts.shipping_postal_code')];
-            $data['$client.shipping_country'] = ['value' => isset($this->entity->client->shipping_country->name) ? ctrans('texts.country_' . $this->entity->client->shipping_country->name) : '', 'label' => ctrans('texts.shipping_country')];
-
-            $data['$show_shipping_address'] = ['value' => 'flex', 'label' => ''];
-            $data['$show_shipping_address_block'] = ['value' => 'block', 'label' => ''];
-            $data['$show_shipping_address_visibility'] = ['value' => 1, 'label' => ''];
-            // $data['$client.shipping_location_name'] = ['value' => $locationData['shipping_location_name'], 'label' => ctrans('texts.shipping_location_name')];
-            // $data['$client.shipping_address'] = ['value' => $locationData['shipping_address'], 'label' => ctrans('texts.shipping_address')];
-            // $data['$client.shipping_address1'] = ['value' => $locationData['shipping_address1'], 'label' => ctrans('texts.shipping_address1')];
-            // $data['$client.shipping_address2'] = ['value' => $locationData['shipping_address2'], 'label' => ctrans('texts.shipping_address2')];
-            // $data['$client.shipping_city'] = ['value' => $locationData['shipping_city'], 'label' => ctrans('texts.shipping_city')];
-            // $data['$client.shipping_state'] = ['value' => $locationData['shipping_state'], 'label' => ctrans('texts.shipping_state')];
-            // $data['$client.shipping_postal_code'] = ['value' => $locationData['shipping_postal_code'], 'label' => ctrans('texts.shipping_postal_code')];
-            // $data['$client.shipping_country'] = ['value' => ctrans('texts.country_' . $locationData['shipping_country_name']), 'label' => ctrans('texts.shipping_country')];
-
-
-            $data['$client.address1'] = &$data['$address1'];
-            $data['$client.address2'] = &$data['$address2'];
+            $data['$client.address1'] = ['value' => $this->entity->client->address1 ?: '&nbsp;', 'label' => ctrans('texts.address1')];
+            $data['$client.address2'] = ['value' => $this->entity->client->address2 ?: '&nbsp;', 'label' => ctrans('texts.address2')];
             $data['$client_address'] = ['value' => $this->entity->client->present()->address() ?: '&nbsp;', 'label' => ctrans('texts.address')];
             $data['$client.address'] = &$data['$client_address'];
             $data['$client.postal_code'] = ['value' => $this->entity->client->postal_code ?: '&nbsp;', 'label' => ctrans('texts.postal_code')];
             $data['$client.public_notes'] = ['value' => $this->entity->client->public_notes ?: '&nbsp;', 'label' => ctrans('texts.notes')];
             $data['$client.city'] = ['value' => $this->entity->client->city ?: '&nbsp;', 'label' => ctrans('texts.city')];
             $data['$client.state'] = ['value' => $this->entity->client->state ?: '&nbsp;', 'label' => ctrans('texts.state')];
-            // $data['$city_state_postal'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, $this->entity->client->state, $this->entity->client->postal_code, false) ?: '&nbsp;', 'label' => ctrans('texts.city_state_postal')];
-            $data['$client.city_state_postal'] = &$data['$city_state_postal'];
-            // $data['$postal_city_state'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, $this->entity->client->state, $this->entity->client->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city_state')];
-            $data['$client.postal_city_state'] = &$data['$postal_city_state'];
-            // $data['$postal_city'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, null, $this->entity->client->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city')];
-            $data['$client.postal_city'] = &$data['$postal_city'];
-            $data['$client.country'] = &$data['$country'];
+            $data['$client.city_state_postal'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, $this->entity->client->state, $this->entity->client->postal_code, false) ?: '&nbsp;', 'label' => ctrans('texts.city_state_postal')];
+            $data['$client.postal_city_state'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, $this->entity->client->state, $this->entity->client->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city_state')];
+            $data['$client.postal_city'] = ['value' => $this->entity->client->present()->cityStateZip($this->entity->client->city, null, $this->entity->client->postal_code, true) ?: '&nbsp;', 'label' => ctrans('texts.postal_city')];
+            $data['$client.country'] = ['value' => $this->entity->client->country ? ctrans('texts.country_' . $this->entity->client->country->name) : '', 'label' => ctrans('texts.country')];
 
             $data['$client.billing_address'] = &$data['$client_address'];
             $data['$client.billing_address1'] = &$data['$client.address1'];

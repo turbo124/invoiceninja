@@ -86,10 +86,6 @@ class UserRepository extends BaseRepository
             $user->password = Hash::make($data['password']);
         }
 
-        if (! $user->confirmation_code && !$is_migrating) {
-            $user->confirmation_code = $this->createDbHash($company->db);
-        }
-
         //@18-10-2024 - ensure no cross account linkage.
         if (is_numeric($user->account_id) && $user->account_id != $account->id) {
             throw new \Illuminate\Auth\Access\AuthorizationException("Illegal operation encountered for {$user->hashed_id}", 401);

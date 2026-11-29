@@ -36,6 +36,27 @@ class PdfBuilderShippingDetailsTest extends TestCase
         $this->assertSame('shipping_address-client.shipping_address1', $this->refs($elements)[2]);
     }
 
+    public function testPurchaseOrderShippingLocationRendersWithoutAClient(): void
+    {
+        $service = $this->pdfService(PdfService::PURCHASE_ORDER);
+        $service->config->client = null;
+        $service->html_variables['values']['$shipping.recipient'] = 'Vendor Warehouse';
+
+        $elements = (new PdfBuilder($service))->shippingDetails();
+
+        $this->assertSame('Vendor Warehouse', $this->contentOf($elements, 'shipping_address-client.name'));
+    }
+
+    public function testPurchaseOrderShippingUsesResolvedRecipient(): void
+    {
+        $service = $this->pdfService(PdfService::PURCHASE_ORDER);
+        $service->html_variables['values']['$shipping.recipient'] = 'Vendor Warehouse';
+
+        $elements = (new PdfBuilder($service))->shippingDetails();
+
+        $this->assertSame('Vendor Warehouse', $this->contentOf($elements, 'shipping_address-client.name'));
+    }
+
     private function refs(array $elements): array
     {
         return array_map(fn (array $element) => $element['properties']['data-ref'], $elements);

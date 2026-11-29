@@ -113,6 +113,49 @@ class JsonToSectionsSemanticBlocksTest extends TestCase
         $this->assertStringContainsString('padding: 6px', $section['properties']['style']);
     }
 
+    public function testShippingBlocksUseTheResolvedRecipientOnlyForPurchaseOrders(): void
+    {
+        foreach ([PdfService::PURCHASE_ORDER, 'product'] as $document_type) {
+            foreach ([
+                ['fieldConfigs' => [['variable' => '$client.name']]],
+                ['content' => '$client.name'],
+            ] as $properties) {
+                $service = $this->minimalPdfService();
+                $service->config = new \App\Services\Pdf\PdfConfiguration($service);
+                $service->config->entity = $document_type === PdfService::PURCHASE_ORDER
+                    ? new \App\Models\PurchaseOrder()
+                    : new \App\Models\Invoice();
+                $service->document_type = 'json_design';
+                $service->html_variables['values'] = [
+                    '$client.name' => 'Linked Client',
+                    '$shipping.recipient' => 'Vendor Warehouse',
+                ];
+
+                $blocks = [];
+
+                foreach (['client-info', 'client-shipping-info'] as $block_type) {
+                    $blocks[] = [
+                        'id' => $block_type,
+                        'type' => $block_type,
+                        'gridPosition' => ['x' => 0, 'y' => 0, 'w' => 6, 'h' => 3],
+                        'properties' => $properties,
+                    ];
+                }
+
+                $sections = (new JsonToSectionsAdapter([
+                    'pageSettings' => [],
+                    'blocks' => $blocks,
+                ], $service))->toSections();
+
+                $this->assertSame('$client.name', $sections['client-info']['elements'][0]['content']);
+                $this->assertSame(
+                    $document_type === PdfService::PURCHASE_ORDER ? '$shipping.recipient' : '$client.name',
+                    $sections['client-shipping-info']['elements'][0]['content']
+                );
+            }
+        }
+    }
+
     private function minimalPdfService(): PdfService
     {
         $service = (new \ReflectionClass(PdfService::class))->newInstanceWithoutConstructor();

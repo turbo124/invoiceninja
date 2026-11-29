@@ -1048,6 +1048,7 @@ class CompanySettings extends BaseSettings
                 '$contact.email',
             ],
             'vendor_details' => [
+                '$vendor.location_name',
                 '$vendor.name',
                 '$vendor.number',
                 '$vendor.vat_number',

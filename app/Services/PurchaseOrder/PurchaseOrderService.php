@@ -77,6 +77,11 @@ class PurchaseOrderService
         return (new GetPurchaseOrderPdf($this->purchase_order, $contact))->run();
     }
 
+    public function location(bool $set_countries = true): array
+    {
+        return (new LocationData($this->purchase_order))->run($set_countries);
+    }
+
     public function getEPurchaseOrder($contact = null)
     {
         return (new CreateEDocument($this->purchase_order))->handle();

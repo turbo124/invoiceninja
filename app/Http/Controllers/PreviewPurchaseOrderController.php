@@ -96,7 +96,7 @@ class PreviewPurchaseOrderController extends BaseController
 
             $invitation = $entity_obj->invitations()->first();
 
-            $ps = new PdfService($invitation, 'product', [
+            $ps = new PdfService($invitation, PdfService::PURCHASE_ORDER, [
                 'client' => $entity_obj->client ?? false,
                 'vendor' => $entity_obj->vendor ?? false,
                 $request->input('entity') . "s" => [$entity_obj],
@@ -208,9 +208,9 @@ class PreviewPurchaseOrderController extends BaseController
             return response()->json(['message' => 'Invalid custom design object'], 400);
         }
 
-        $ps = new PdfService($invitation, 'product', [
-            'client' => $invitation->client ?? false,
-            'vendor' => $invitation->vendor ?? false,
+        $ps = new PdfService($invitation, PdfService::PURCHASE_ORDER, [
+            'client' => $invitation->purchase_order->client ?? false,
+            'vendor' => $invitation->purchase_order->vendor ?? false,
             "purchase_orders" => [$invitation->purchase_order],
         ]);
 

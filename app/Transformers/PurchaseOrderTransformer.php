@@ -40,8 +40,20 @@ class PurchaseOrderTransformer extends EntityTransformer
         'invoice',
         'quote',
         'client',
+        'location',
     ];
 
+    public function includeLocation(PurchaseOrder $purchase_order)
+    {
+        $transformer = new LocationTransformer($this->serializer, $this->user);
+
+        if (!$purchase_order->location) {
+            return null;
+        }
+
+        return $this->includeItem($purchase_order->location, $transformer, \App\Models\Location::class);
+    }
+    
     public function includeActivities(PurchaseOrder $purchase_order)
     {
         $transformer = new ActivityTransformer($this->serializer, $this->user);

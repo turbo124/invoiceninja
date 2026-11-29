@@ -43,15 +43,19 @@ class UpdateLocationRequest extends Request
         $rules = [];
 
         if ($this->input('name')) {
-            $rules['name'] = Rule::unique('locations')->where('client_id', $this->client_id)->ignore($this->location->id);
+            $rules['name'] = Rule::unique('locations')
+                ->where('company_id', $user->companyId())
+                ->where('client_id', $this->client_id)
+                ->where('vendor_id', $this->vendor_id)
+                ->ignore($this->location->id);
         }
 
         $rules['client_id'] = 'required_without:vendor_id|nullable|integer|bail|exists:clients,id,company_id,' . $user->companyId();
+        $rules['country_id'] = 'required|integer|exists:countries,id';
 
-        $rules['country_id'] = 'integer|exists:countries,id';
+        $rules['is_shipping_location'] = 'sometimes|boolean';
 
         $rules = $this->globalRules($rules);
-
         $rules['vendor_id'] = 'required_without:client_id|nullable|integer|bail|exists:vendors,id,company_id,' . $user->companyId();
 
         return $rules;
@@ -62,6 +66,10 @@ class UpdateLocationRequest extends Request
         $input = $this->all();
 
         $input = $this->decodePrimaryKeys($input);
+
+        $input['vendor_id'] = $this->location->vendor_id;
+        $input['client_id'] = $this->location->client_id;
+        $input['country_id'] ??= auth()->user()->company()->settings->country_id ?? null;
 
         $this->replace($input);
     }
