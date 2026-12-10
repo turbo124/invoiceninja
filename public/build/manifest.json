@@ -325,7 +325,7 @@
     "src": "resources/js/clients/payments/stripe-browserpay.js"
   },
   "resources/js/clients/payments/stripe-credit-card.js": {
-    "file": "assets/stripe-credit-card-91b889f6.js",
+    "file": "assets/stripe-credit-card-457be4bc.js",
     "imports": [
       "_wait-8f4ae121.js"
     ],

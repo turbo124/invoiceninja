@@ -109,13 +109,18 @@ class ConfirmGatewayFee extends AbstractService
             $starting_amount = (float) $invoice->amount;
 
             $line_items = (array) $invoice->line_items;
-            $line_items[] = CalculateGatewayFee::line(
-                $this->company_gateway,
-                isset($this->data['gateway_type_id']) ? (int) $this->data['gateway_type_id'] : null,
-                $this->netFee($invoice),
-                $this->payment_hash->hash,
-                $invoice
-            );
+            $line = isset($this->payment_hash->data->fee_line)
+                ? clone $this->payment_hash->data->fee_line
+                : CalculateGatewayFee::line(
+                    $this->company_gateway,
+                    isset($this->data['gateway_type_id']) ? (int) $this->data['gateway_type_id'] : null,
+                    $this->netFee($invoice),
+                    $this->payment_hash->hash,
+                    $invoice
+                );
+            $line->unit_code = $this->payment_hash->hash;
+            $line->type_id = '4';
+            $line_items[] = $line;
 
             $invoice->line_items = array_values($line_items);
 

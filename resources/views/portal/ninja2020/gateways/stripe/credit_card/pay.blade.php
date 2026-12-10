@@ -25,6 +25,9 @@
 
     <meta name="stripe-secret" content="{{ $intent->client_secret }}">
     <meta name="only-authorization" content="">
+    @if($card_surcharge ?? false)
+        <meta name="stripe-card-surcharge-url" content="{{ route('client.payments.stripe.card_surcharge') }}">
+    @endif
     <meta name="client-postal-code" content="{{ $client->postal_code ?? '' }}">
     <meta name="stripe-require-postal-code" content="{{ $gateway->company_gateway->require_postal_code }}">
 
@@ -85,7 +88,15 @@
     @endcomponent
 
     @include('portal.ninja2020.gateways.stripe.includes.card_widget')
-    @include('portal.ninja2020.gateways.includes.pay_now')
+    @if($card_surcharge ?? false)
+        <div data-review-label="{{ ctrans('texts.review_surcharge') }}" data-confirm-label="{{ ctrans('texts.confirm_surcharge_payment') }}" id="stripe-surcharge-review" class="px-4 py-5" role="status" hidden>
+            <p>{{ ctrans('texts.surcharge_review_required') }}</p>
+            <p>{{ ctrans('texts.gateway_fees') }}: <strong data-surcharge-fee></strong></p>
+            <p>{{ ctrans('texts.amount_due') }}: <strong data-surcharge-total></strong></p>
+            <p data-surcharge-processing hidden>{{ ctrans('texts.processing') }}</p>
+        </div>
+    @endif
+    @include('portal.ninja2020.gateways.includes.pay_now', ['slot' => ($card_surcharge ?? false) ? ctrans('texts.review_surcharge') : ctrans('texts.pay_now')])
     
 @endsection
 

@@ -1,6 +1,11 @@
 <?php
 
 $lang = array(
+    'review_surcharge' => 'Review payment fee',
+    'confirm_surcharge_payment' => 'Confirm payment',
+    'surcharge_review_required' => 'Review the payment fee and total before confirming. You can select another card or leave checkout to cancel.',
+    'use_stripe_card_surcharge' => 'Validate card fees with Stripe',
+
     'organization' => 'Organization',
     'name' => 'Name',
     'website' => 'Website',

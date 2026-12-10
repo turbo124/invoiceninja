@@ -16,6 +16,13 @@
                 <dl>
 
                     @if(!empty($payment->status_id) && !is_null($payment->status_id))
+
+                        @if(data_get($payment->payment_hash?->data, 'stripe_card_surcharge.quote_id') && $payment->payment_hash->fee_total > 0)
+                            <div class="px-4 py-5 bg-white sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
+                                <dt class="text-sm font-medium leading-5 text-gray-500">{{ ctrans('texts.surcharge') }}</dt>
+                                <dd class="mt-1 text-sm leading-5 text-gray-900 sm:mt-0 sm:col-span-2">{{ $payment->formatAmount($payment->payment_hash->fee_total) }}</dd>
+                            </div>
+                        @endif
                         <div class="px-4 py-5 bg-white sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
                             <dt class="text-sm font-medium leading-5 text-gray-500">
                                 {{ ctrans('texts.status') }}

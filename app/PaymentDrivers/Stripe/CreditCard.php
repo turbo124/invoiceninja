@@ -70,7 +70,7 @@ class CreditCard implements LivewireMethodInterface
         $description = $this->stripe->getDescription(false);
 
         $payment_intent_data = [
-            'amount' => $this->stripe->convertToStripeAmount($data['total']['amount_with_fee'], $this->stripe->client->currency()->precision, $this->stripe->client->currency()),
+            'amount' => $this->stripe->convertToStripeAmount($this->stripe->payment_hash->amount_with_fee(), $this->stripe->client->currency()->precision, $this->stripe->client->currency()),
             'currency' => $this->stripe->client->getCurrencyCode(),
             'customer' => $this->stripe->findOrCreateCustomer(),
             'description' => $description,
@@ -82,7 +82,17 @@ class CreditCard implements LivewireMethodInterface
             'payment_method_types' => ['card'],
         ];
 
-        $data['intent'] = $this->stripe->createPaymentIntent($payment_intent_data);
+        $surcharge = new CardSurcharge($this->stripe);
+        $data['card_surcharge'] = (bool) data_get($this->stripe->payment_hash->data, 'stripe_card_surcharge.intent_id')
+            || (! $this->stripe->headless && $surcharge->enabled());
+        $data['intent'] = $data['card_surcharge']
+            ? $surcharge->initialize($payment_intent_data)
+            : $this->stripe->createPaymentIntent($payment_intent_data);
+        if ($data['card_surcharge']) {
+            $data['total']['fee_total'] = $this->stripe->payment_hash->fee_total;
+            $data['total']['amount_with_fee'] = $this->stripe->payment_hash->amount_with_fee();
+            $data['amount_with_fee'] = $this->stripe->payment_hash->amount_with_fee();
+        }
         $data['gateway'] = $this->stripe;
 
         return $data;
@@ -151,7 +161,7 @@ class CreditCard implements LivewireMethodInterface
         $data = [
             'payment_method' => data_get($this->stripe->payment_hash->data, 'server_response.payment_method'),
             'payment_type' => $stripe_method
-                ? (PaymentType::parseCardType(strtolower($stripe_method->card->brand)) ?: PaymentType::CREDIT_CARD_OTHER)
+                ? (PaymentType::parseCardType(strtolower(data_get($stripe_method, 'card.brand', ''))) ?: PaymentType::CREDIT_CARD_OTHER)
                 : PaymentType::CREDIT_CARD_OTHER,
             'amount' => $this->stripe->convertFromStripeAmount($this->stripe->payment_hash->data->server_response->amount, $this->stripe->client->currency()->precision, $this->stripe->client->currency()),
             'transaction_reference' => array_values(array_filter([

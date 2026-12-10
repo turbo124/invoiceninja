@@ -30,6 +30,12 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Contracts\View\Factory;
 use App\PaymentDrivers\Stripe\BankTransfer;
+use App\PaymentDrivers\Stripe\CardSurcharge;
+use App\PaymentDrivers\StripePaymentDriver;
+use App\Exceptions\PaymentFailed;
+use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\CardException;
+use Stripe\Exception\InvalidRequestException;
 use App\Services\ClientPortal\InstantPayment;
 use App\Services\Subscription\SubscriptionService;
 use App\Http\Requests\ClientPortal\Payments\PaymentResponseRequest;
@@ -217,6 +223,43 @@ class PaymentController extends Controller
             ->setPaymentHash($payment_hash)
             ->checkRequirements()
             ->processPaymentResponse($request);
+    }
+
+    public function cardSurcharge(PaymentResponseRequest $request): \Illuminate\Http\JsonResponse
+    {
+        $input = $request->validate([
+            'action' => ['required', 'in:quote,confirm'],
+            'stripe_payment_method' => ['required_if:action,quote', 'string', 'starts_with:pm_'],
+            'quote_id' => ['required_if:action,confirm', 'uuid'],
+            'after_action' => ['sometimes', 'boolean'],
+        ]);
+        $hash = $request->getPaymentHash();
+        $driver = $request->getCompanyGateway()->driver($hash->fee_invoice->client);
+        abort_unless($driver instanceof StripePaymentDriver, 422);
+        $driver->setPaymentHash($hash);
+        $surcharge = new CardSurcharge($driver);
+
+        try {
+            if ($input['action'] === 'quote') {
+                return response()->json($surcharge->quote($input['stripe_payment_method']));
+            }
+
+            $intent = $surcharge->confirm($input['quote_id'], $input['after_action'] ?? false);
+
+            return response()->json(['id' => $intent->id, 'status' => $intent->status, 'client_secret' => $intent->client_secret]);
+        } catch (PaymentFailed $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'requote' => in_array($exception->getCode(), [409, 422]),
+            ], in_array($exception->getCode(), [400, 409, 422]) ? $exception->getCode() : 422);
+        } catch (ApiErrorException $exception) {
+            report($exception);
+            return response()->json([
+                'message' => $exception instanceof CardException ? $exception->getMessage() : ctrans('texts.payment_error'),
+                'requote' => $exception instanceof CardException || ($exception instanceof InvalidRequestException
+                    && $exception->getHttpStatus() !== 409 && $exception->getStripeCode() !== 'idempotency_key_in_use'),
+            ], 422);
+        }
     }
 
     /**

@@ -83,6 +83,24 @@ class PaymentIntentWebhook implements ShouldQueue
 
         $company = Company::query()->where('company_key', $this->company_key)->firstOrFail();
 
+        // Surcharge attempts always recover through the same server verification as the
+        // browser callback. Old webhook versions need not contain preview-only fields.
+        $surcharge_hash = PaymentHash::where('hash', data_get($this->stripe_request, 'object.metadata.payment_hash'))->first();
+        if ($surcharge_hash && data_get($surcharge_hash->data, 'stripe_card_surcharge.intent_id')) {
+            $gateway = CompanyGateway::where('company_id', $company->id)->findOrFail($this->company_gateway_id);
+            $driver = $gateway->driver($surcharge_hash->fee_invoice->client)->setPaymentHash($surcharge_hash);
+            $intent = $driver->verifyPaymentIntent(data_get($this->stripe_request, 'object.id'));
+            $method = $driver->getStripePaymentMethod($intent->payment_method);
+            $driver->createPayment([
+                'payment_method' => $intent->payment_method,
+                'payment_type' => PaymentType::parseCardType(strtolower(data_get($method, 'card.brand', ''))) ?: PaymentType::CREDIT_CARD_OTHER,
+                'amount' => $driver->payment_hash->amount_with_fee(),
+                'transaction_reference' => array_values(array_filter([data_get($intent, 'latest_charge'), $intent->id])),
+                'gateway_type_id' => GatewayType::CREDIT_CARD,
+            ]);
+            return;
+        }
+
         foreach ($this->stripe_request as $transaction) {
 
             if(\App\Utils\Ninja::isHosted()) {

@@ -56,24 +56,72 @@ class CalculateGatewayFee extends AbstractService
             return ['net' => 0.0, 'gross' => 0.0];
         }
 
+        $quote = $this->quoteNet($net);
+
+        return ['net' => $quote['net'], 'gross' => $quote['gross']];
+    }
+
+    /** Price a specific fee using the same tax engine as confirmation. Never saves. */
+    public function quoteNet(float $net, ?object $line = null): array
+    {
+        $precision = $this->invoice->client->currency()->precision;
+        $line = $line ? clone $line : self::line($this->company_gateway, $this->gateway_type_id, $net, 'quote', $this->invoice);
+        $line->cost = $net;
+
+        if ($net == 0) {
+            return ['net' => 0.0, 'gross' => 0.0, 'line' => $line];
+        }
+
         /** A scratch copy of the committed row. Never saved. */
         $scratch = Invoice::withTrashed()->find($this->invoice->id);
 
         if (! $scratch) {
-            return ['net' => 0.0, 'gross' => 0.0];
+            $line->cost = 0;
+
+            return ['net' => 0.0, 'gross' => 0.0, 'line' => $line];
         }
 
         $starting = (float) $scratch->amount;
 
         $line_items = (array) $scratch->line_items;
-        $line_items[] = self::line($this->company_gateway, $this->gateway_type_id, $net, 'quote', $scratch);
+        $line_items[] = $line;
 
         $scratch->line_items = array_values($line_items);
 
         return [
             'net' => $net,
             'gross' => round($scratch->calc()->getTempEntity()->amount - $starting, $precision),
+            'line' => $line,
         ];
+    }
+
+    /** Find the largest representable fee whose entire invoice impact fits the cap. */
+    public function quoteWithinGrossLimit(float $net, float $maximum, ?object $line = null): array
+    {
+        $quote = $this->quoteNet($net, $line);
+
+        if ($quote['gross'] <= $maximum) {
+            return $quote;
+        }
+
+        $scale = 10 ** $this->invoice->client->currency()->precision;
+        $low = 0;
+        $high = (int) round(max(0, $net) * $scale);
+        $best = $this->quoteNet(0, $quote['line']);
+
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+            $candidate = $this->quoteNet($middle / $scale, $quote['line']);
+
+            if ($candidate['gross'] <= $maximum) {
+                $best = $candidate;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+
+        return $best;
     }
 
     /**

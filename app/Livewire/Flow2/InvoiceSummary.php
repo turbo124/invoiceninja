@@ -13,6 +13,7 @@
 namespace App\Livewire\Flow2;
 
 use App\Models\InvoiceInvitation;
+use App\Models\PaymentHash;
 use App\Utils\Ninja;
 use App\Utils\Number;
 use App\Utils\Traits\WithSecureContext;
@@ -69,11 +70,20 @@ class InvoiceSummary extends Component
 
         $contact = $_context['contact'] ?? auth()->guard('contact')->user();
         $this->invoices = $_context['payable_invoices'] ?? [];
+        if ($hash_string = $_context['payment_hash'] ?? null) {
+            $hash = PaymentHash::where('hash', $hash_string)->first();
+            if ($hash && $hash->fee_invoice?->client_id === auth()->guard('contact')->user()?->client_id
+                && data_get($hash->data, 'stripe_card_surcharge.quote_id')) {
+                $_context['amount'] = $hash->amount_with_fee();
+                $_context['gateway_fee'] = $hash->fee_total;
+            }
+        }
         $this->amount = isset($_context['amount']) ? Number::formatMoney($_context['amount'], $contact->client) : '';
         $this->gateway_fee = isset($_context['gateway_fee']) && $_context['gateway_fee'] > 0 ? Number::formatMoney($_context['gateway_fee'], $contact->client) : false;
     }
 
     #[On(self::CONTEXT_UPDATE)]
+    #[On('stripe-card-surcharge-quoted')]
     public function onContextUpdate(): void
     {
         $this->loadContextData();

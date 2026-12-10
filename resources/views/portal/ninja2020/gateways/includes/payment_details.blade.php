@@ -7,12 +7,12 @@
         {{ App\Utils\Number::formatMoney($total['invoice_totals'], $client) }}
     </dd>
 
-    @if($total['fee_total'] > 0)
+    @if($total['fee_total'] > 0 || ($card_surcharge ?? false))
         <dt class="text-sm leading-5 font-medium text-gray-500">
             {{ ctrans('texts.gateway_fees') }}
         </dt>
 
-        <dd class="mt-1 text-sm leading-5 text-gray-900 sm:mt-0 sm:col-span-2">
+        <dd data-payment-fee class="mt-1 text-sm leading-5 text-gray-900 sm:mt-0 sm:col-span-2">
             {{ App\Utils\Number::formatMoney($total['fee_total'], $client) }}
         </dd>
     @endif
@@ -31,7 +31,7 @@
         {{ ctrans('texts.amount_due') }}
     </dt>
     
-    <dd class="mt-1 text-sm leading-5 text-gray-900 sm:mt-0 sm:col-span-2">
+    <dd data-payment-total class="mt-1 text-sm leading-5 text-gray-900 sm:mt-0 sm:col-span-2">
         {{ App\Utils\Number::formatMoney($total['amount_with_fee'], $client) }}
     </dd>
 </div>

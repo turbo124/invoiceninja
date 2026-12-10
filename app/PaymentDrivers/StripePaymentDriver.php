@@ -42,6 +42,7 @@ use App\PaymentDrivers\Stripe\SEPA;
 use App\PaymentDrivers\Stripe\iDeal;
 use App\PaymentDrivers\Stripe\Alipay;
 use App\PaymentDrivers\Stripe\Charge;
+use App\PaymentDrivers\Stripe\CardSurcharge;
 use App\PaymentDrivers\Stripe\Klarna;
 use App\PaymentDrivers\Stripe\SOFORT;
 use App\PaymentDrivers\Stripe\GIROPAY;
@@ -475,13 +476,21 @@ class StripePaymentDriver extends BaseDriver implements SupportsHeadlessInterfac
      * @return PaymentIntent       The Stripe payment intent object
      * @throws ApiErrorException
      */
-    public function createPaymentIntent($data): ?PaymentIntent
+    public function createPaymentIntent($data, array $options = []): ?PaymentIntent
     {
         $this->init();
 
-        $meta = $this->stripe_connect_auth;
+        $meta = $this->paymentIntentOptions();
 
-        return PaymentIntent::create($data, array_merge($meta, ['idempotency_key' => uniqid("st", true)]));
+        return PaymentIntent::create($data, array_merge($meta, ['idempotency_key' => uniqid("st", true)], $options));
+    }
+
+    /** Scope preview requests to the attempt; the gateway's baseline API remains unchanged. */
+    public function paymentIntentOptions(): array
+    {
+        $version = isset($this->payment_hash) ? data_get($this->payment_hash->data, 'stripe_card_surcharge.api_version') : null;
+
+        return array_merge($this->stripe_connect_auth, $version ? ['stripe_version' => $version] : []);
     }
 
     public function getPaymentIntent($payment_intent_id): ?PaymentIntent
@@ -490,7 +499,7 @@ class StripePaymentDriver extends BaseDriver implements SupportsHeadlessInterfac
 
         return PaymentIntent::retrieve(
             $payment_intent_id,
-            $this->stripe_connect_auth
+            $this->paymentIntentOptions()
         );
     }
 
@@ -519,7 +528,14 @@ class StripePaymentDriver extends BaseDriver implements SupportsHeadlessInterfac
             || data_get($payment_intent, 'currency') !== strtolower($currency->code)
             || ! is_numeric(data_get($payment_intent, 'amount'))
             || ! \App\Utils\BcMath::equal($payment_intent->amount, $expected_amount)) {
+            if ($payment_intent && data_get($this->payment_hash->data, 'stripe_card_surcharge.intent_id')) {
+                (new CardSurcharge($this))->reportMismatch($payment_intent);
+            }
             throw new PaymentFailed('Payment could not be verified.', 400);
+        }
+
+        if (data_get($this->payment_hash->data, 'stripe_card_surcharge.intent_id')) {
+            (new CardSurcharge($this))->verify($payment_intent);
         }
 
         return $payment_intent;
@@ -780,6 +796,11 @@ class StripePaymentDriver extends BaseDriver implements SupportsHeadlessInterfac
         }
 
         $refund_data['amount'] = $this->convertToStripeAmount($amount, $this->client->currency()->precision, $this->client->currency());
+        $surcharge_metadata = (new CardSurcharge($this))->refundMetadata($payment, (float) $amount);
+        if ($surcharge_metadata) {
+            $refund_data['metadata'] = $surcharge_metadata;
+            $meta['stripe_version'] = data_get($payment->payment_hash->data, 'stripe_card_surcharge.api_version');
+        }
 
         try {
             $response = \Stripe\Refund::create($refund_data, $meta);

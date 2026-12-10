@@ -65,6 +65,7 @@ class ProcessPayment extends Component
             $this->bulkSetContext($this->_key, [
                 'amount' => $amount,
                 'gateway_fee' => $gateway_fee,
+                'payment_hash' => data_get($responder_data, 'payload.payment_hash'),
             ]);
 
             $this->dispatch('payment-view-rendered');
