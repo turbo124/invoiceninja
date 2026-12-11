@@ -452,7 +452,7 @@ class InvoiceSumInclusive
 
     public function getTaxMapForDisplay()
     {
-        if ($this->invoice->company->country()->iso_3166_2 === 'BE') {
+        if ($this->client->company->country()->iso_3166_2 === 'BE') {
             return $this->tax_map;
         }
         
