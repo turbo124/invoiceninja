@@ -555,22 +555,28 @@ class CheckData extends Command
 
     private function clientPaidToDateQuery()
     {
-        $results = \DB::select("
-         SELECT 
-         clients.id as client_id, 
-         clients.paid_to_date as client_paid_to_date,
-         SUM(coalesce(payments.amount - payments.refunded,0)) as payments_applied
-         FROM clients 
-         INNER JOIN
-         payments ON 
-         clients.id=payments.client_id 
-         WHERE payments.status_id IN (1,4,5,6)
-         AND clients.is_deleted = false
-         AND payments.is_deleted = false
-         GROUP BY clients.id
-         HAVING payments_applied != client_paid_to_date
-         ORDER BY clients.id;
-        ");
+        $results = [];
+        Client::withTrashed()->where('is_deleted', false)
+            ->when($this->input?->getOption('client_id'), fn ($query) => $query->where('id', $this->input->getOption('client_id')))
+            ->orderBy('id')->chunkById(200, function ($clients) use (&$results) {
+                foreach ($clients as $client) {
+                    try {
+                        $computed_paid_to_date = $client->service()->getPaidToDate();
+                    } catch (\LogicException $exception) {
+                        $this->isValid = false;
+                        $this->logMessage("# {$client->id} cannot be automatically reconciled: {$exception->getMessage()}");
+                        continue;
+                    }
+
+                    if (!BcMath::equal($client->paid_to_date, $computed_paid_to_date, $client->currency()->precision)) {
+                        $results[] = (object) [
+                            'client_id' => $client->id,
+                            'client_paid_to_date' => $client->paid_to_date,
+                            'computed_paid_to_date' => $computed_paid_to_date,
+                        ];
+                    }
+                }
+            });
 
         return $results;
     }
@@ -639,26 +645,18 @@ class CheckData extends Command
         foreach ($clients_to_check as $_client) {
             $client = Client::withTrashed()->find($_client->client_id);
 
-            $credits_from_reversal = Credit::withTrashed()->where('client_id', $client->id)->where('is_deleted', 0)->whereNotNull('invoice_id')->sum('amount');
+            $total_paid_to_date = $_client->computed_paid_to_date;
 
-            $credits_used_for_payments = $this->clientCreditPaymentables($client);
-            $total_paid_to_date = $_client->payments_applied + $credits_used_for_payments[0]->credit_payment - $credits_from_reversal;
-
-            //2025-03-06 - new method
-            // $credits_used_for_payments = $this->clientCreditPaymentablesNew($client);
-            // $total_paid_to_date = $credits_used_for_payments[0]->credit_payment;
-
-            if (round($total_paid_to_date, 2) != round($_client->client_paid_to_date, 2)) {
+            if (!BcMath::equal($total_paid_to_date, $_client->client_paid_to_date, $client->currency()->precision)) {
                 $this->wrong_paid_to_dates++;
 
-                $this->logMessage($client->present()->name() . ' id = # ' . $client->id . " - Client Paid To Date = {$client->paid_to_date} != Invoice Payments = {$total_paid_to_date} - {$_client->payments_applied} + {$credits_used_for_payments[0]->credit_payment}");
+                $this->logMessage($client->present()->name() . ' id = # ' . $client->id . " - Client Paid To Date = {$client->paid_to_date} != Invoice Payments = {$total_paid_to_date}");
 
                 $this->isValid = false;
 
                 if ($this->option('paid_to_date')) {
                     $this->logMessage("# {$client->id} " . $client->present()->name() . ' - ' . $client->number . " Fixing {$client->paid_to_date} to {$total_paid_to_date}");
-                    $client->paid_to_date = $total_paid_to_date;
-                    $client->saveQuietly();
+                    $client->service()->calculatePaidToDate();
                 }
             }
         }

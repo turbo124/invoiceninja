@@ -53,8 +53,9 @@ class UpdatePaymentRequest extends Request
             'invoices' => ['sometimes', 'bail', 'nullable', 'array', new PaymentAppliedValidAmount($this->all())],
             'invoices.*.invoice_id' => ['sometimes','distinct',Rule::exists('invoices', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)],
             'invoices.*.amount' => ['sometimes','numeric','min:0'],
+            'credits' => ['sometimes', 'nullable', 'array'],
             'credits.*.credit_id' => ['sometimes','bail','distinct',Rule::exists('credits', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)],
-            'credits.*.amount' => ['required', 'bail'],
+            'credits.*.amount' => ['required', 'bail', 'numeric', 'gt:0'],
         ];
 
         $rules['file'] = 'bail|sometimes|array';

@@ -18,6 +18,9 @@ use App\Models\Client;
 use App\Models\Credit;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\Paymentable;
+use App\Services\Credit\CreditCancellationHistory;
+use App\Utils\BcMath;
 use App\Services\Email\Email;
 use App\Utils\Traits\MakesDates;
 use Illuminate\Support\Facades\DB;
@@ -49,14 +52,14 @@ class ClientService
 
         try {
 
-            $balance = Invoice::withTrashed()
+            DB::connection(config('database.default'))->transaction(function () {
+                $this->client = Client::withTrashed()->where('id', $this->client->id)->lockForUpdate()->firstOrFail();
+                $balance = Invoice::withTrashed()
                         ->where('client_id', $this->client->id)
                         ->whereIn('status_id', [Invoice::STATUS_SENT, Invoice::STATUS_PARTIAL])
                         ->where('is_deleted', false)
                         ->sum('balance');
 
-            DB::connection(config('database.default'))->transaction(function () use ($balance) {
-                $this->client = Client::withTrashed()->where('id', $this->client->id)->lockForUpdate()->first();
                 $this->client->balance = $balance;
                 $this->client->saveQuietly();
             }, 2);
@@ -73,16 +76,9 @@ class ClientService
     {
         try {
 
-            $paid_to_date = Invoice::withTrashed()
-                        ->where('client_id', $this->client->id)
-                        ->whereIn('status_id', [Invoice::STATUS_PARTIAL, Invoice::STATUS_PAID])
-                        ->where('is_proforma', false)
-                        ->where('is_deleted', false)
-                        ->sum('paid_to_date');
-
-            DB::connection(config('database.default'))->transaction(function () use ($paid_to_date) {
+            DB::connection(config('database.default'))->transaction(function () {
                 $this->client = Client::withTrashed()->where('id', $this->client->id)->lockForUpdate()->first();
-                $this->client->paid_to_date = $paid_to_date;
+                $this->client->paid_to_date = $this->getPaidToDate();
                 $this->client->saveQuietly();
             }, 2);
 
@@ -159,10 +155,57 @@ class ClientService
 
     public function adjustCreditBalance(mixed $amount)
     {
-
-        $this->client->credit_balance += $amount;
+        DB::connection(config('database.default'))->transaction(function () use ($amount) {
+            $this->client = Client::withTrashed()->where('id', $this->client->id)->lockForUpdate()->firstOrFail();
+            $this->client->credit_balance = BcMath::add($this->client->credit_balance, $amount);
+            $this->client->saveQuietly();
+        }, 3);
 
         return $this;
+    }
+
+    /** Cash received (including unapplied cash), plus credit settlements, less linked credit notes. */
+    public function getPaidToDate(): float
+    {
+        $payments = Payment::withTrashed()->where('client_id', $this->client->id)
+            ->where('company_id', $this->client->company_id)
+            ->where('is_deleted', false)
+            ->whereIn('status_id', [Payment::STATUS_PENDING, Payment::STATUS_COMPLETED, Payment::STATUS_PARTIALLY_REFUNDED, Payment::STATUS_REFUNDED]);
+        if (Paymentable::withTrashed()->where('paymentable_type', 'invoices')->whereNotNull('deleted_at')
+            ->whereIn('payment_id', (clone $payments)->select('id'))->exists()) {
+            throw new \LogicException('Paid-to-date reconciliation requires review of deleted invoice applications.');
+        }
+
+        $history = new CreditCancellationHistory($this->client);
+        $credits = $history->credits();
+        $usage = Paymentable::query()->where('paymentable_type', Credit::class)->where('amount', '>', 0)
+            ->whereIn('payment_id', (clone $payments)->select('id'))
+            ->selectRaw('paymentable_id, COALESCE(SUM(amount - refunded), 0) AS total')
+            ->groupBy('paymentable_id')->pluck('total', 'paymentable_id');
+        if ($usage->keys()->diff($credits->keys())->isNotEmpty()) {
+            throw new \LogicException('Paid-to-date reconciliation requires review of credit ownership.');
+        }
+
+        foreach ($credits->where('amount', '>', 0) as $credit) {
+            $accounted = BcMath::add($usage->get($credit->id, 0), $history->amount($credit->id, CreditCancellationHistory::REDEMPTION));
+            if (!BcMath::equal($accounted, $credit->paid_to_date, $this->client->currency()->precision)) {
+                throw new \LogicException('Paid-to-date reconciliation requires review of inconsistent credit applications.');
+            }
+        }
+
+        $cash = (clone $payments)->selectRaw('COALESCE(SUM(amount - refunded), 0) AS total')->first()->total;
+        $credits_used = BcMath::sum($usage->all());
+        $linked_credits = $credits->whereNotNull('invoice_id')->where('status_id', '!=', Credit::STATUS_DRAFT);
+        $issued = BcMath::sum($linked_credits->pluck('amount')->all());
+        $cancelled = '0';
+        foreach ($linked_credits as $credit) {
+            $cancelled = BcMath::add($cancelled, $history->amount($credit->id, CreditCancellationHistory::REDEMPTION));
+            if ($credit->is_deleted) {
+                $cancelled = BcMath::add($cancelled, $history->amount($credit->id, CreditCancellationHistory::DELETION));
+            }
+        }
+
+        return (float) BcMath::sub(BcMath::add($cash, $credits_used), BcMath::sub($issued, $cancelled));
     }
 
 

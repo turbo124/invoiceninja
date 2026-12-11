@@ -72,6 +72,7 @@ class RefundPaymentRequest extends Request
         $rules = [
             'id' => ['bail','required', new ValidRefundableRequest($input)],
             'amount' => ['numeric', 'max:99999999999999', 'gt:0'],
+            'idempotency_key' => ['sometimes', 'string', 'max:64'],
             'date' => 'required',
             'invoices.*.invoice_id' => ['required','bail','distinct', Rule::exists('invoices', 'id')->where('company_id', auth()->user()->company()->id)],
             'invoices.*.amount' => 'required|bail|numeric|gt:0',

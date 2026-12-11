@@ -25,6 +25,7 @@ use App\Models\Paymentable;
 use App\Services\EDocument\Standards\France\FrancePaymentApplicationRecorder;
 use App\Services\Payment\PaymentApplicationDateResolver;
 use App\Utils\Ninja;
+use App\Utils\BcMath;
 use App\Utils\Traits\MakesHash;
 use App\Utils\Traits\SavesDocuments;
 use Illuminate\Http\Request;
@@ -32,6 +33,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * PaymentRepository.
@@ -57,40 +59,56 @@ class PaymentRepository extends BaseRepository
      */
     public function save(array $data, Payment $payment): ?Payment
     {
-        $tag_ids = $this->resolveTagIdsForSync($data, $payment);
-        $original_date = $payment->date;
-        $paymentables_to_move = $this->paymentablesDerivedFromDate($data, $payment, $original_date);
-        $new_date = isset($data['date']) ? (string) $data['date'] : null;
-        $defer_date_change = $original_date
-            && $new_date
-            && $new_date !== $original_date
-            && $paymentables_to_move->isNotEmpty();
-        $applied_data = $data;
+        return DB::connection(config('database.default'))->transaction(function () use ($data, $payment) {
+            $client_id = $payment->client_id ?: $data['client_id'];
+            Client::withTrashed()->where('id', $client_id)->lockForUpdate()->firstOrFail();
+            $payment = $payment->exists
+                ? Payment::withTrashed()->where('id', $payment->id)->lockForUpdate()->firstOrFail()
+                : clone $payment;
 
-        if ($defer_date_change) {
-            $applied_data['date'] = $original_date;
-        }
+            if ($payment->is_deleted) {
+                throw ValidationException::withMessages(['payment' => 'Deleted payments cannot be updated.']);
+            }
 
-        $payment = $this->applyPayment($applied_data, $payment);
-        $moved_paymentables = $this->movePaymentableDates(
-            $payment,
-            $original_date,
-            $defer_date_change ? $new_date : null,
-            $paymentables_to_move,
-        );
-        $this->syncResolvedTags($payment, $tag_ids);
+            if (!$this->import_mode) {
+                $this->validatePaymentApplications($data, $payment, $client_id);
+            }
 
-        if ($original_date && $payment->date && $moved_paymentables->isNotEmpty()) {
-            PaymentApplicationDateChanged::dispatch(
-                $payment->id,
-                $payment->company->db,
+            $tag_ids = $this->resolveTagIdsForSync($data, $payment);
+            $original_date = $payment->date;
+            $paymentables_to_move = $this->paymentablesDerivedFromDate($data, $payment, $original_date);
+            $new_date = isset($data['date']) ? (string) $data['date'] : null;
+            $defer_date_change = $original_date
+                && $new_date
+                && $new_date !== $original_date
+                && $paymentables_to_move->isNotEmpty();
+            $applied_data = $data;
+
+            if ($defer_date_change) {
+                $applied_data['date'] = $original_date;
+            }
+
+            $payment = $this->applyPayment($applied_data, $payment);
+            $moved_paymentables = $this->movePaymentableDates(
+                $payment,
                 $original_date,
-                $payment->date,
-                $moved_paymentables->pluck('id')->map(fn($id): int => (int) $id)->sort()->values()->all(),
+                $defer_date_change ? $new_date : null,
+                $paymentables_to_move,
             );
-        }
+            $this->syncResolvedTags($payment, $tag_ids);
 
-        return $payment;
+            if ($original_date && $payment->date && $moved_paymentables->isNotEmpty()) {
+                PaymentApplicationDateChanged::dispatch(
+                    $payment->id,
+                    $payment->company->db,
+                    $original_date,
+                    $payment->date,
+                    $moved_paymentables->pluck('id')->map(fn($id): int => (int) $id)->sort()->values()->all(),
+                );
+            }
+
+            return $payment;
+        }, 3);
     }
 
     /**
@@ -174,6 +192,55 @@ class PaymentRepository extends BaseRepository
         }, attempts: 3);
 
         return $moved_paymentables;
+    }
+
+    private function validatePaymentApplications(array $data, Payment $payment, int $client_id): void
+    {
+        $invoice_data = $data['invoices'] ?? [];
+        $credit_data = $data['credits'] ?? [];
+        if (count($invoice_data) !== count(array_unique(array_column($invoice_data, 'invoice_id')))
+            || count($credit_data) !== count(array_unique(array_column($credit_data, 'credit_id')))) {
+            throw ValidationException::withMessages(['invoices' => 'Duplicate invoice or credit allocations are not allowed.']);
+        }
+
+        $invoices = Invoice::withTrashed()->whereIn('id', array_column($invoice_data, 'invoice_id'))
+            ->where('client_id', $client_id)->where('company_id', $payment->company_id)
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $credits = Credit::withTrashed()->whereIn('id', array_column($credit_data, 'credit_id'))
+            ->where('client_id', $client_id)->where('company_id', $payment->company_id)
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+        foreach ($invoice_data as $entry) {
+            $invoice = $invoices->get($entry['invoice_id']);
+            $available = $invoice && $invoice->status_id == Invoice::STATUS_DRAFT ? $invoice->amount : $invoice?->balance;
+
+            if (!$invoice || $invoice->is_deleted || in_array($invoice->status_id, [Invoice::STATUS_CANCELLED, Invoice::STATUS_REVERSED])
+                || BcMath::greaterThan($entry['amount'], $available)) {
+                throw ValidationException::withMessages(['invoices' => 'An invoice is no longer payable for the requested amount.']);
+            }
+        }
+
+        foreach ($credit_data as $entry) {
+            $credit = $credits->get($entry['credit_id']);
+            $available = $credit && $credit->status_id == Credit::STATUS_DRAFT ? $credit->amount : $credit?->balance;
+
+            if (!$credit || $credit->is_deleted || !is_numeric($entry['amount'])
+                || BcMath::lessThanOrEqual($entry['amount'], 0)
+                || BcMath::greaterThan($entry['amount'], $available)) {
+                throw ValidationException::withMessages(['credits' => 'A credit no longer has the requested available balance.']);
+            }
+        }
+
+        $invoice_total = BcMath::sum(array_column($invoice_data, 'amount'));
+        $credit_total = BcMath::sum(array_column($credit_data, 'amount'));
+        $cash_available = $payment->exists
+            ? BcMath::sub($payment->amount, $payment->applied)
+            : ($data['amount'] ?? 0);
+
+        if (BcMath::greaterThan($credit_total, $invoice_total)
+            || BcMath::greaterThan($invoice_total, BcMath::add($cash_available, $credit_total))) {
+            throw ValidationException::withMessages(['invoices' => 'The requested allocations exceed the available payment and credits.']);
+        }
     }
 
     /**
@@ -331,6 +398,10 @@ class PaymentRepository extends BaseRepository
 
                     $credit = $credit->service()->markSent()->save();
                     (new ApplyCreditPayment($credit, $payment, $paid_credit['amount']))->handle();
+
+                    if ($is_existing_payment) {
+                        $payment->client->service()->updatePaidToDate($paid_credit['amount'])->save();
+                    }
                 }
             }
         }

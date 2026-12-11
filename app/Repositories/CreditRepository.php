@@ -13,6 +13,9 @@
 namespace App\Repositories;
 
 use App\Models\Credit;
+use App\Models\Client;
+use App\Services\Credit\CreditCancellationHistory;
+use Illuminate\Support\Facades\DB;
 use App\Models\CreditInvitation;
 use App\Utils\Traits\MakesHash;
 
@@ -45,26 +48,40 @@ class CreditRepository extends BaseRepository
 
     public function delete($credit)
     {
-        if ($credit->is_deleted) {
-            return;
-        }
+        return DB::connection(config('database.default'))->transaction(function () use ($credit) {
+            Client::withTrashed()->where('id', $credit->client_id)->lockForUpdate()->firstOrFail();
+            $credit = Credit::withTrashed()->where('id', $credit->id)->lockForUpdate()->firstOrFail();
+            if ($credit->is_deleted) {
+                return $credit;
+            }
 
-        $credit = $credit->service()->deleteCredit()->save();
+            $credit = $credit->service()->deleteCredit()->save();
 
-        return parent::delete($credit);
+            parent::delete($credit);
+
+            return $credit;
+        }, 3);
     }
 
     public function restore($credit)
     {
+        return DB::connection(config('database.default'))->transaction(function () use ($credit) {
+            Client::withTrashed()->where('id', $credit->client_id)->lockForUpdate()->firstOrFail();
+            $credit = Credit::withTrashed()->where('id', $credit->id)->lockForUpdate()->firstOrFail();
+            if (!$credit->trashed()) {
+                return $credit;
+            }
 
-        if (! $credit->trashed()) {
-            return;
-        }
+            $was_deleted = (bool) $credit->is_deleted;
+            if ($was_deleted && $credit->invoice_id) {
+                (new CreditCancellationHistory($credit->client))->entries();
+            }
+            parent::restore($credit);
+            if ($was_deleted) {
+                $credit = $credit->service()->restoreCredit()->save();
+            }
 
-        parent::restore($credit);
-
-        $credit = $credit->service()->restoreCredit()->save();
-
-        return $credit;
+            return $credit;
+        }, 3);
     }
 }

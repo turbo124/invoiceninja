@@ -13,6 +13,7 @@
 namespace App\Services\Payment;
 
 use App\Models\Credit;
+use App\Models\Client;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Paymentable;
@@ -26,6 +27,8 @@ use Illuminate\Support\Str;
 
 class DeletePaymentV2
 {
+    private int $precision = 2;
+
     private string $_paid_to_date_deleted = '0';
 
     private string $total_payment_amount = '0';
@@ -49,7 +52,13 @@ class DeletePaymentV2
         $this->mutation_key = "payment_deleted:{$this->payment->id}:" . Str::uuid();
 
         \DB::connection(config('database.default'))->transaction(function () {
+            Client::withTrashed()->where('id', $this->payment->client_id)->lockForUpdate()->firstOrFail();
             $this->payment = Payment::withTrashed()->where('id', $this->payment->id)->lockForUpdate()->first();
+
+            $this->precision = $this->payment->client->currency()->precision;
+            $this->_paid_to_date_deleted = '0';
+            $this->total_payment_amount = BcMath::sub($this->payment->amount, $this->payment->refunded);
+            $this->tax_event_snapshots = [];
 
             if ($this->payment && !$this->payment->is_deleted) {
                 $this->setStatus(Payment::STATUS_CANCELLED) //sets status of payment
@@ -59,7 +68,7 @@ class DeletePaymentV2
                     ->cleanupPayment()
                     ->save();
             }
-        }, 2);
+        }, 3);
 
         return $this->payment;
     }
@@ -109,23 +118,25 @@ class DeletePaymentV2
     {
         if ($this->payment->credits()->exists()) {
             $this->payment->credits()->each(function ($paymentable_credit) {
-                $multiplier = 1;
+                // Zero-amount rows document linked-credit cash refunds, not credit consumption.
+                if (BcMath::equal($paymentable_credit->pivot->amount, 0)) {
+                    return;
+                }
                 /** @var \App\Models\Credit $paymentable_credit */
                 //balance remaining on the credit that can offset the paid to date.
-                $net_credit_amount = BcMath::sub($paymentable_credit->pivot->amount, $paymentable_credit->pivot->refunded, 2);
+                $net_credit_amount = BcMath::sub($paymentable_credit->pivot->amount, $paymentable_credit->pivot->refunded, $this->precision);
+
+                $paymentable_credit = Credit::withTrashed()
+                    ->where('id', $paymentable_credit->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
                 //Updates the Global Total Payment Amount that can later be used to adjust the paid to date.
-                $this->total_payment_amount = BcMath::add($this->total_payment_amount, $net_credit_amount, 2);
-
-                //Negative payments need cannot be "subtracted" from the paid to date. so the operator needs to be reversed.
-                if (BcMath::lessThan($net_credit_amount, 0, 2)) {
-                    $multiplier = -1;
+                if (BcMath::greaterThan($net_credit_amount, 0)) {
+                    $this->total_payment_amount = BcMath::add($this->total_payment_amount, $net_credit_amount);
                 }
 
-                //Reverses the operator for the balance and paid to date this allows the amount to be "subtracted" from the paid to date.
-                $balance_multiplier = BcMath::mul($multiplier, -1, 0);
-
-                $balance_net_credit_amount = BcMath::mul($net_credit_amount, $balance_multiplier, 2);
+                $balance_net_credit_amount = BcMath::mul($net_credit_amount, -1);
 
                 $paymentable_credit->service()
                                    ->updateBalance($balance_net_credit_amount)
@@ -157,20 +168,14 @@ class DeletePaymentV2
 
             $this->captureTaxEventSnapshots();
 
-            //Updates the Global Total Payment Amount that can later be used to adjust the paid to date.
-            $this->total_payment_amount = BcMath::add($this->total_payment_amount, BcMath::sub($this->payment->amount, $this->payment->refunded, 2), 2);
-
             $this->payment->invoices()->each(function ($paymentable_invoice) {
 
                 if ($paymentable_invoice->status_id == Invoice::STATUS_REVERSED) {
-                    $this->update_client_paid_to_date = false;
                     return;
                 }
 
                 /** @var \App\Models\Invoice $paymentable_invoice */
-                $net_deletable = BcMath::sub($paymentable_invoice->pivot->amount, $paymentable_invoice->pivot->refunded, 2);
-
-                $this->_paid_to_date_deleted = BcMath::add($this->_paid_to_date_deleted, $net_deletable, 2);
+                $net_deletable = BcMath::sub($paymentable_invoice->pivot->amount, $paymentable_invoice->pivot->refunded, $this->precision);
 
                 /* Lock the invoice row to prevent races with concurrent MarkPaid / ApplyPayment.
                    Without this, MarkPaid can read a mid-flight balance and either create a $0
@@ -192,14 +197,15 @@ class DeletePaymentV2
                     }
 
                     $paymentable_invoice->service()
-                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, 2))
+                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, $this->precision))
                                         ->save();
 
                     if ($net_deletable > 0) {
+                        $this->_paid_to_date_deleted = BcMath::add($this->_paid_to_date_deleted, $net_deletable);
                         $this->payment
                              ->client
                              ->service()
-                             ->updatePaidToDate(BcMath::mul($net_deletable, -1, 2))
+                             ->updatePaidToDate(BcMath::mul($net_deletable, -1, $this->precision))
                              ->save();
                     }
 
@@ -212,7 +218,7 @@ class DeletePaymentV2
 
                     $paymentable_invoice = $paymentable_invoice->service()
                                         ->updateBalance($net_deletable)
-                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, 2))
+                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, $this->precision))
                                         ->save();
 
                     $paymentable_invoice->ledger()
@@ -221,7 +227,8 @@ class DeletePaymentV2
 
                     //Negative Payments need to be dealt with differently.
                     if ($net_deletable > 0) {
-                        $_applicable_paid_to_date = BcMath::mul($net_deletable, -1, 2);
+                        $this->_paid_to_date_deleted = BcMath::add($this->_paid_to_date_deleted, $net_deletable);
+                        $_applicable_paid_to_date = BcMath::mul($net_deletable, -1, $this->precision);
                     } else {
                         $_applicable_paid_to_date = '0';
                     }
@@ -232,9 +239,9 @@ class DeletePaymentV2
                          ->updateBalanceAndPaidToDate($net_deletable, $_applicable_paid_to_date) // if negative, set to 0, the paid to date will be reduced further down.
                          ->save();
 
-                    if (BcMath::equal($paymentable_invoice->balance, $paymentable_invoice->amount, 2)) {
+                    if (BcMath::equal($paymentable_invoice->balance, $paymentable_invoice->amount, $this->precision)) {
                         $paymentable_invoice->service()->setStatus(Invoice::STATUS_SENT)->save();
-                    } elseif (BcMath::equal($paymentable_invoice->balance, 0, 2)) {
+                    } elseif (BcMath::equal($paymentable_invoice->balance, 0, $this->precision)) {
                         $paymentable_invoice->service()->setStatus(Invoice::STATUS_PAID)->save();
                     } else {
                         $paymentable_invoice->service()->setStatus(Invoice::STATUS_PARTIAL)->save();
@@ -242,7 +249,7 @@ class DeletePaymentV2
                 } else {
                     $paymentable_invoice->restore();
                     $paymentable_invoice->service()
-                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, 2))
+                                        ->updatePaidToDate(BcMath::mul($net_deletable, -1, $this->precision))
                                         ->save();
                     $paymentable_invoice->delete();
 
@@ -262,7 +269,7 @@ class DeletePaymentV2
                 //         payment: $this->payment,
                 //         invoice: $paymentable_invoice,
                 //         paymentable: $paymentable,
-                //         movementAmount: BcMath::mul($net_deletable, -1, 2),
+                //         movementAmount: BcMath::mul($net_deletable, -1, $this->precision),
                 //         movementDate: now($this->payment->company->timezone()?->name ?: config('app.timezone'))->toDateString(),
                 //         movementType: FrancePaymentApplicationRecorder::MOVEMENT_DELETED,
                 //         movementIdentity: $this->mutation_key . ':paymentable:' . $paymentable->id,
@@ -279,27 +286,14 @@ class DeletePaymentV2
                 );
             }
 
-        } elseif (BcMath::equal($this->payment->amount, $this->payment->applied, 2)) {
-            $this->update_client_paid_to_date = false;
-
         }
 
 
         if ($this->update_client_paid_to_date) {
 
-            if ($this->payment->amount < 0) {
-                $reduced_paid_to_date = BcMath::mul($this->payment->amount, -1, 2);
-            } else {
-                $_payment_sub = BcMath::sub($this->payment->amount, $this->payment->refunded, 2);
-                $reduced_paid_to_date = min(0, (BcMath::mul(BcMath::sub($_payment_sub, $this->_paid_to_date_deleted, 2), -1, 2)));
-            }
+            $reduced_paid_to_date = BcMath::mul(BcMath::sub($this->total_payment_amount, $this->_paid_to_date_deleted), -1);
 
-            /** handle the edge case where a partial credit + unapplied payment is deleted */
-            if (!BcMath::equal($this->total_payment_amount, $this->_paid_to_date_deleted, 2)) {
-                $reduced_paid_to_date = min(0, BcMath::mul(BcMath::sub($this->total_payment_amount, $this->_paid_to_date_deleted, 2), -1, 2));
-            }
-
-            if (!BcMath::equal($reduced_paid_to_date, '0', 2)) {
+            if (!BcMath::equal($reduced_paid_to_date, '0', $this->precision)) {
                 $this->payment
                     ->client
                     ->service()
@@ -354,10 +348,13 @@ class DeletePaymentV2
 
     private function deletePaymentables(): self
     {
-        $this->payment->paymentables()
-                ->each(function ($pp) {
-                    $pp->forceDelete();
-                });
+        // Keep structured evidence without leaving voided rows in live invoice/payment relations.
+        $meta = $this->payment->meta ?? new \stdClass();
+        $meta->deleted_applications = $this->payment->paymentables()->withTrashed()->orderBy('id')->get()
+            ->map->only(['id', 'payment_id', 'paymentable_type', 'paymentable_id', 'amount', 'refunded', 'created_at', 'deleted_at'])
+            ->all();
+        $this->payment->meta = $meta;
+        $this->payment->paymentables()->withTrashed()->forceDelete();
 
         return $this;
     }

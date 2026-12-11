@@ -73,10 +73,12 @@ class ValidRefundableInvoices implements Rule
 
             foreach ($this->input['invoices'] as $val) {
                 if ($val['invoice_id'] == $invoice->id) {
-                    $pivot_record = $payment->paymentables->where('paymentable_id', $invoice->id)->first();
+                    $refundable_amount = $payment->paymentables->where('paymentable_type', 'invoices')
+                        ->where('paymentable_id', $invoice->id)->whereNull('deleted_at')
+                        ->sum(fn ($application) => max(0, $application->amount - $application->refunded));
 
-                    if ($pivot_record && $val['amount'] > ($pivot_record->amount - $pivot_record->refunded)) {
-                        $this->error_msg = ctrans('texts.attempted_refund_failed', ['amount' => $val['amount'], 'refundable_amount' => ($pivot_record->amount - $pivot_record->refunded)]);
+                    if ($val['amount'] > $refundable_amount) {
+                        $this->error_msg = ctrans('texts.attempted_refund_failed', ['amount' => $val['amount'], 'refundable_amount' => $refundable_amount]);
 
                         return false;
                     }

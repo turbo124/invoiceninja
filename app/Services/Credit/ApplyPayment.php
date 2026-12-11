@@ -16,6 +16,8 @@ use App\DataMapper\InvoiceItem;
 use App\Events\Invoice\InvoiceWasPaid;
 use App\Events\Invoice\InvoiceWasUpdated;
 use App\Models\Credit;
+use App\Models\Client;
+use Illuminate\Support\Facades\DB;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Paymentable;
@@ -45,46 +47,61 @@ class ApplyPayment
 
     public function run(): Credit
     {
-        //$available_credit_balance = $this->credit->balance;
-        $applicable_amount = min($this->amount, $this->credit->balance);
-        $invoice_balance = $this->invoice->balance;
-        $credit_balance = $this->credit->balance;
+        $requested_amount = $this->amount;
 
-        /* Check invoice partial for amount to be cleared first */
-        if ($this->invoice->partial > 0) {
-            $partial_payment = min($this->invoice->partial, $applicable_amount);
+        return DB::connection(config('database.default'))->transaction(function () use ($requested_amount) {
+            Client::withTrashed()->where('id', $this->credit->client_id)->lockForUpdate()->firstOrFail();
+            $this->payment = Payment::withTrashed()->where('id', $this->payment->id)->lockForUpdate()->firstOrFail();
+            $this->invoice = Invoice::withTrashed()->where('id', $this->invoice->id)->lockForUpdate()->firstOrFail();
+            $this->credit = Credit::withTrashed()->where('id', $this->credit->id)->lockForUpdate()->firstOrFail();
+            $this->amount = $requested_amount;
+            $this->amount_applied = 0;
 
-            $this->invoice->partial -= $partial_payment;
-            $invoice_balance -= $partial_payment;
-            $this->amount -= $partial_payment;
-            $credit_balance -= $partial_payment;
-            $applicable_amount -= $partial_payment;
-            $this->amount_applied += $partial_payment;
-        }
+            if ($this->payment->is_deleted || $this->invoice->is_deleted || $this->credit->is_deleted) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['credits' => 'Deleted records cannot be used for a credit payment.']);
+            }
 
-        /* If there is remaining amount use it on the balance */
-        if ($this->amount > 0 && $applicable_amount > 0 && $invoice_balance > 0) {
-            $balance_payment = min($invoice_balance, min($this->amount, $credit_balance));
+            //$available_credit_balance = $this->credit->balance;
+            $applicable_amount = min($this->amount, $this->credit->balance);
+            $invoice_balance = $this->invoice->balance;
+            $credit_balance = $this->credit->balance;
 
-            $invoice_balance -= $balance_payment;
-            $this->amount -= $balance_payment;
-            $this->amount_applied += $balance_payment;
-        }
+            /* Check invoice partial for amount to be cleared first */
+            if ($this->invoice->partial > 0) {
+                $partial_payment = min($this->invoice->partial, $applicable_amount);
 
-        $this->credit->balance -= $this->amount_applied;
-        $this->credit->paid_to_date += $this->amount_applied;
+                $this->invoice->partial -= $partial_payment;
+                $invoice_balance -= $partial_payment;
+                $this->amount -= $partial_payment;
+                $credit_balance -= $partial_payment;
+                $applicable_amount -= $partial_payment;
+                $this->amount_applied += $partial_payment;
+            }
 
-        if ((int) $this->credit->balance == 0) {
-            $this->credit->status_id = Credit::STATUS_APPLIED;
-        } else {
-            $this->credit->status_id = Credit::STATUS_PARTIAL;
-        }
+            /* If there is remaining amount use it on the balance */
+            if ($this->amount > 0 && $applicable_amount > 0 && $invoice_balance > 0) {
+                $balance_payment = min($invoice_balance, min($this->amount, $credit_balance));
 
-        $this->credit->save();
+                $invoice_balance -= $balance_payment;
+                $this->amount -= $balance_payment;
+                $this->amount_applied += $balance_payment;
+            }
 
-        $this->addPaymentToLedger();
+            $this->credit->balance -= $this->amount_applied;
+            $this->credit->paid_to_date += $this->amount_applied;
 
-        return $this->credit;
+            if ((int) $this->credit->balance == 0) {
+                $this->credit->status_id = Credit::STATUS_APPLIED;
+            } else {
+                $this->credit->status_id = Credit::STATUS_PARTIAL;
+            }
+
+            $this->credit->save();
+
+            $this->addPaymentToLedger();
+
+            return $this->credit;
+        }, 3);
     }
 
     private function applyPaymentToCredit()

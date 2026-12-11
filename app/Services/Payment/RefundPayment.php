@@ -15,6 +15,7 @@ namespace App\Services\Payment;
 use stdClass;
 use App\Utils\Ninja;
 use App\Models\Credit;
+use App\Models\Client;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Paymentable;
@@ -26,6 +27,10 @@ use App\Services\EDocument\Standards\France\FrancePaymentApplicationRecorder;
 use App\Listeners\Payment\PaymentTransactionEventEntry;
 use App\Listeners\Invoice\InvoiceTransactionEventEntryCash;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use App\Utils\BcMath;
+use App\Services\Credit\CreditCancellationHistory;
 
 class RefundPayment
 {
@@ -39,6 +44,10 @@ class RefundPayment
 
     private string $mutation_key = '';
 
+    private bool $already_refunded = false;
+
+    private array $linked_refunds = [];
+
     /** @var array<int, array<string, mixed>> */
     private array $tax_event_snapshots = [];
 
@@ -46,17 +55,45 @@ class RefundPayment
 
     public function run()
     {
-        $this->mutation_key = (string) ($this->refund_data['tax_mutation_key'] ?? Str::uuid());
+        $this->mutation_key = (string) ($this->refund_data['tax_mutation_key'] ?? $this->refund_data['idempotency_key'] ?? Str::uuid());
         $this->refund_data['tax_mutation_key'] = $this->mutation_key;
 
-        $this->payment = $this
+        // Never automatically repeat an external gateway refund after a database error.
+        $attempts = ($this->refund_data['gateway_refund'] ?? false) ? 1 : 3;
+        $this->payment = DB::connection(config('database.default'))->transaction(function () {
+            Client::withTrashed()->where('id', $this->payment->client_id)->lockForUpdate()->firstOrFail();
+            $this->payment = Payment::withTrashed()->where('id', $this->payment->id)->lockForUpdate()->firstOrFail();
+            $this->credits_used = 0;
+            $this->tax_event_snapshots = [];
+            $this->linked_refunds = [];
+            $this->refund_failed = false;
+
+            if ($this->payment->is_deleted || in_array($this->payment->status_id, [Payment::STATUS_CANCELLED, Payment::STATUS_FAILED, Payment::STATUS_PENDING])) {
+                throw ValidationException::withMessages(['id' => 'This payment cannot be refunded.']);
+            }
+
+            if (collect($this->payment->refund_meta ?? [])->contains('tax_mutation_key', $this->mutation_key)) {
+                $this->already_refunded = true;
+                return $this->payment;
+            }
+
+            $this
                             ->calculateTotalRefund() //sets amount for the refund (needed if we are refunding multiple invoices in one payment)
+                            ->validateRefundApplications()
                             ->updateCreditables() //return the credits first
                             ->processGatewayRefund() //process the gateway refund if needed
                             ->setStatus() //sets status of payment
                             ->updatePaymentables() //update the paymentable items
                             ->adjustInvoices()
                             ->save();
+            $this->finalize();
+
+            return $this->payment;
+        }, $attempts);
+
+        if ($this->already_refunded) {
+            return $this->payment;
+        }
 
         if (array_key_exists('email_receipt', $this->refund_data) && $this->refund_data['email_receipt'] == 'true') {
 
@@ -85,6 +122,52 @@ class RefundPayment
         $this->finalize();
 
         return $this->payment;
+    }
+
+    private function validateRefundApplications(): self
+    {
+        $invoice_ids = array_column($this->refund_data['invoices'] ?? [], 'invoice_id');
+        if (count($invoice_ids) !== count(array_unique($invoice_ids))) {
+            throw ValidationException::withMessages(['invoices' => 'Duplicate refund invoices are not allowed.']);
+        }
+
+        foreach ($this->refund_data['invoices'] ?? [] as $refunded_invoice) {
+            $invoice = Invoice::withTrashed()->where('id', $refunded_invoice['invoice_id'])
+                ->where('client_id', $this->payment->client_id)->lockForUpdate()->first();
+
+            if (!$invoice || $invoice->is_deleted || !is_numeric($refunded_invoice['amount']) || BcMath::lessThanOrEqual($refunded_invoice['amount'], 0)) {
+                throw ValidationException::withMessages(['invoices' => 'A requested invoice is no longer refundable.']);
+            }
+
+            $available = Paymentable::query()
+                ->where('payment_id', $this->payment->id)
+                ->where('paymentable_type', 'invoices')
+                ->where('paymentable_id', $refunded_invoice['invoice_id'])
+                ->whereNull('deleted_at')
+                ->lockForUpdate()->get()
+                ->sum(fn ($paymentable) => max(0, $paymentable->amount - $paymentable->refunded));
+
+            if (BcMath::greaterThan($refunded_invoice['amount'], $available)) {
+                throw ValidationException::withMessages(['invoices' => 'Refund exceeds the remaining invoice payment applications.']);
+            }
+            if ($invoice->status_id == Invoice::STATUS_REVERSED) {
+                $capacity = (new CreditCancellationHistory($this->payment->client))->sourceRefundCapacity($invoice);
+                if (BcMath::greaterThan($refunded_invoice['amount'], $capacity['available'])) {
+                    throw ValidationException::withMessages(['invoices' => 'Refund would also return value already spent through linked credit.']);
+                }
+                $this->linked_refunds[$invoice->id] = max(0, BcMath::sub($refunded_invoice['amount'], $capacity['uncredited']));
+            }
+        }
+
+        $credits_available = $this->payment->paymentables()->where('paymentable_type', Credit::class)
+            ->where('amount', '>', 0)->get()->sum(fn ($entry) => max(0, $entry->amount - $entry->refunded));
+        $available = BcMath::add(BcMath::sub($this->payment->amount, $this->payment->refunded), $credits_available);
+
+        if (BcMath::lessThanOrEqual($this->total_refund, 0) || BcMath::greaterThan($this->total_refund, $available)) {
+            throw ValidationException::withMessages(['amount' => 'Refund exceeds the remaining payment and credit balance.']);
+        }
+
+        return $this;
     }
 
     private function finalize(): self
@@ -308,6 +391,13 @@ class RefundPayment
 
             //Adjust credits first!!!
             foreach ($this->payment->credits as $paymentable_credit) {
+                if ($paymentable_credit->pivot->amount <= 0) {
+                    continue;
+                }
+
+                $pivot = $paymentable_credit->pivot;
+                $paymentable_credit = Credit::withTrashed()->where('id', $paymentable_credit->id)->lockForUpdate()->firstOrFail();
+                $paymentable_credit->setRelation('pivot', $pivot);
                 $available_credit = $paymentable_credit->pivot->amount - $paymentable_credit->pivot->refunded;
 
                 if ($available_credit > $amount_to_refund) {
@@ -379,12 +469,7 @@ class RefundPayment
                 $invoice = Invoice::withTrashed()->find($refunded_invoice['invoice_id']);
 
                 if ($invoice->status_id == Invoice::STATUS_REVERSED) {
-                    $_credit = Credit::withTrashed()->where('invoice_id', $invoice->id)->first();
-                    $_credit->client->service()->adjustCreditBalance($_credit->balance * -1)->save();
-                    $_credit->paid_to_date += $_credit->balance;
-                    $_credit->balance = 0;
-                    $_credit->status_id = Credit::STATUS_APPLIED;
-                    $_credit->save();
+                    $this->adjustReversedInvoiceRefund($invoice, $refunded_invoice['amount']);
                     continue;
                 }
 
@@ -470,6 +555,42 @@ class RefundPayment
         }
 
         return $this;
+    }
+
+    private function adjustReversedInvoiceRefund(Invoice $invoice, mixed $refund_amount): void
+    {
+        $redemption = $this->linked_refunds[$invoice->id];
+        $remaining = $redemption;
+        $credits = Credit::withTrashed()->where('invoice_id', $invoice->id)
+            ->where('client_id', $this->payment->client_id)->where('company_id', $this->payment->company_id)
+            ->where('is_deleted', false)->where('status_id', '!=', Credit::STATUS_DRAFT)
+            ->where('balance', '>', 0)->orderBy('id')->lockForUpdate()->get();
+        foreach ($credits as $credit) {
+            if (BcMath::equal($remaining, 0)) {
+                break;
+            }
+            $amount = min($credit->balance, $remaining);
+            $credit->balance = BcMath::sub($credit->balance, $amount);
+            $credit->paid_to_date = BcMath::add($credit->paid_to_date, $amount);
+            $credit->status_id = BcMath::equal($credit->balance, 0) ? Credit::STATUS_APPLIED : Credit::STATUS_PARTIAL;
+            $credit->save();
+            $this->payment->client->service()->adjustCreditBalance(BcMath::mul($amount, -1))->save();
+
+            $application = new Paymentable();
+            $application->incrementing = true;
+            $application->payment_id = $this->payment->id;
+            $application->paymentable_type = Credit::class;
+            $application->paymentable_id = $credit->id;
+            $application->amount = 0;
+            $application->refunded = $amount;
+            $application->save();
+            CreditCancellationHistory::record($this->payment, $application, CreditCancellationHistory::REDEMPTION);
+            $remaining = BcMath::sub($remaining, $amount);
+        }
+        if (BcMath::greaterThan($remaining, 0)) {
+            throw ValidationException::withMessages(['invoices' => 'The linked credit no longer has the refundable balance.']);
+        }
+        $this->payment->client->service()->updatePaidToDate(BcMath::sub($redemption, $refund_amount))->save();
     }
 
     /**

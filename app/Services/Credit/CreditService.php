@@ -284,28 +284,42 @@ class CreditService
 
         if ($this->credit->invoice_id && $this->credit->balance > 0) {
 
+            // All source payments share one remaining refund budget.
+            $remaining_refund = $this->credit->balance;
+
             $this->credit->invoice
                     ->payments()
                     ->where('is_deleted', 0)
                     ->cursor()
-                    ->each(function ($payment) {
-
-                        $balance = $this->credit->balance;
+                    ->each(function ($payment) use (&$remaining_refund) {
 
                         $pivot = $payment->pivot;
+                        $payment = Payment::withTrashed()->where('id', $payment->id)->lockForUpdate()->firstOrFail();
 
-                        $refundable_amount = min($balance, $pivot->amount);
+                        $refundable_amount = min(
+                            $remaining_refund,
+                            max(0, $pivot->amount - $pivot->refunded),
+                            max(0, $payment->amount - $payment->refunded),
+                        );
+
+                        if ($refundable_amount <= 0) {
+                            return;
+                        }
+
+                        $remaining_refund -= $refundable_amount;
 
                         $paymentable = new Paymentable();
+                        $paymentable->incrementing = true;
                         $paymentable->payment_id = $payment->id;
                         $paymentable->paymentable_id = $this->credit->id;
                         $paymentable->paymentable_type = Credit::class;
                         $paymentable->refunded = $refundable_amount;
                         $paymentable->save();
+                        CreditCancellationHistory::record($payment, $paymentable, CreditCancellationHistory::DELETION);
 
-                        $payment->refunded += $refundable_amount;
+                        $payment->refunded = BcMath::add($payment->refunded, $refundable_amount);
 
-                        if (BcMath::comp($payment->amount, $refundable_amount) == 0) {
+                        if (BcMath::comp($payment->amount, $payment->refunded) == 0) {
                             $payment->status_id = Payment::STATUS_REFUNDED;
                         } else {
                             $payment->status_id = Payment::STATUS_PARTIALLY_REFUNDED;
@@ -313,6 +327,12 @@ class CreditService
                         $payment->save();
 
                     });
+
+            if (BcMath::greaterThan($remaining_refund, 0)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'credit' => 'The remaining linked credit cannot be reconciled to refundable source payments.',
+                ]);
+            }
         }
 
         return $this;
@@ -321,61 +341,34 @@ class CreditService
     /** 2025-09-24 - On invoice reversal => credit => delete - we reassign the payment to the credit - so no need to update the paid to date! */
     public function restoreCredit()
     {
-
-        $paid_to_date = $this->credit->invoice_id ? $this->credit->balance : 0;
-
-        $this->credit
-             ->client
-             ->service()
-            //  ->updatePaidToDate($paid_to_date * -1)
-             ->adjustCreditBalance($this->credit->balance)
-             ->save();
-
-
-        /**
-         * If we have previously deleted a reversed credit / invoice
-         * we would have applied an adjustment to the payments for the
-         * credit balance remaining. This section reverses the adjustment.
-         */
-        if ($this->credit->invoice_id && $this->credit->balance > 0) {
-
-
-            $this->credit->invoice
-            ->payments()
-            ->where('is_deleted', 0)
-            ->whereHas('paymentables', function ($q) {
-                $q->where('paymentable_type', Credit::class)
-                ->where('paymentable_id', $this->credit->id)
-                ->where('refunded', '>', 0);
-            })
-            ->cursor()
-            ->each(function ($payment) {
-
-                $refund_reversal = 0;
-
-                $payment->paymentables->where('paymentable_type', Credit::class)
-                ->where('paymentable_id', $this->credit->id)
-                ->each(function ($paymentable) use (&$refund_reversal) {
-                    $refund_reversal += $paymentable->refunded;
-
-                    $paymentable->forceDelete();
-
-                });
-
-                $payment->refunded -= $refund_reversal;
-                $payment->save();
-
-                if (BcMath::comp($payment->refunded, 0) == 0) {
-                    $payment->status_id = Payment::STATUS_COMPLETED;
-                } elseif (BcMath::comp($payment->amount, $payment->refunded) == 0) {
-                    $payment->status_id = Payment::STATUS_REFUNDED;
-                } else {
-                    $payment->status_id = Payment::STATUS_PARTIALLY_REFUNDED;
+        $cash_restored = '0';
+        $credit_reinstated = '0';
+        if ($this->credit->invoice_id) {
+            $entries = array_filter((new CreditCancellationHistory($this->credit->client))->entries(),
+                fn ($entry) => $entry['credit_id'] === (int) $this->credit->id && $entry['reason'] === CreditCancellationHistory::DELETION && !$entry['reversed']);
+            $payments = Payment::withTrashed()->whereIn('id', array_column($entries, 'payment_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($entries as $entry) {
+                $payment = $payments->get($entry['payment_id']);
+                $credit_reinstated = BcMath::add($credit_reinstated, $entry['amount']);
+                if (!$payment->is_deleted) {
+                    if (BcMath::greaterThan($entry['amount'], $payment->refunded)) {
+                        throw new \LogicException('Credit restoration exceeds the source payment refund.');
+                    }
+                    $payment->refunded = BcMath::sub($payment->refunded, $entry['amount']);
+                    $cash_restored = BcMath::add($cash_restored, $entry['amount']);
+                    Paymentable::query()->where('id', $entry['id'])->forceDelete();
+                    $payment->status_id = BcMath::equal($payment->refunded, 0) ? Payment::STATUS_COMPLETED
+                        : (BcMath::equal($payment->amount, $payment->refunded) ? Payment::STATUS_REFUNDED : Payment::STATUS_PARTIALLY_REFUNDED);
                 }
-                $payment->save();
-            });
-
+                CreditCancellationHistory::reverse($payment, $entry);
+                $payment->saveQuietly();
+            }
         }
+
+        $this->credit->client->service()
+            ->adjustCreditBalance($this->credit->balance)
+            ->updatePaidToDate(BcMath::sub($cash_restored, $credit_reinstated))
+            ->save();
 
         return $this;
     }

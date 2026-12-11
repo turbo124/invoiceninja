@@ -14,6 +14,7 @@ namespace App\Http\ValidationRules\Payment;
 
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Services\Credit\CreditCancellationHistory;
 use App\Utils\BcMath;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Contracts\Validation\Rule;
@@ -49,7 +50,7 @@ class ValidRefundableRequest implements Rule
 
         $payment = Payment::query()->where('id', $this->input['id'])->company()->withTrashed()->first();
 
-        if (! $payment) {
+        if (! $payment || $payment->is_deleted) {
             $this->error_msg = ctrans('texts.unable_to_retrieve_payment');
 
             return false;
@@ -80,11 +81,12 @@ class ValidRefundableRequest implements Rule
 
     private function checkInvoiceIsPaymentable($invoice, $payment)
     {
+        $refund_amount = $invoice['amount'];
         /**@var \App\Models\Invoice $invoice **/
         $invoice = Invoice::query()->where('id', $invoice['invoice_id'])->where('company_id', $payment->company_id)->withTrashed()->first();
 
-        if (! $invoice) {
-            $this->error_msg = 'Invoice not found for refund';
+        if (! $invoice || $invoice->is_deleted) {
+            $this->error_msg = 'This invoice is not refundable.';
 
             return false;
         }
@@ -102,36 +104,39 @@ class ValidRefundableRequest implements Rule
 
             return false;
         }
+
+        if ($invoice->status_id == Invoice::STATUS_REVERSED) {
+            try {
+                $capacity = (new CreditCancellationHistory($payment->client))->sourceRefundCapacity($invoice);
+                if (BcMath::greaterThan($refund_amount, $capacity['available'])) {
+                    $this->error_msg = 'Refund would also return value already spent through linked credit.';
+                    return false;
+                }
+            } catch (\LogicException $exception) {
+                $this->error_msg = 'Linked credit history requires review before refunding.';
+                return false;
+            }
+        }
     }
 
     private function checkInvoice($paymentables, $request_invoices)
     {
-        $record_found = false;
+        if ($request_invoices === []) {
+            $this->error_msg = ctrans('texts.refund_without_invoices');
+            return false;
+        }
 
-        foreach ($paymentables as $paymentable) {
-            foreach ($request_invoices as $request_invoice) {
+        foreach ($request_invoices as $request_invoice) {
+            $refundable_amount = $paymentables->filter(fn ($invoice) => $invoice->id == $request_invoice['invoice_id'] && !$invoice->pivot->deleted_at)
+                ->sum(fn ($invoice) => max(0, $invoice->pivot->amount - $invoice->pivot->refunded));
 
-                if ($request_invoice['invoice_id'] == $paymentable->pivot->paymentable_id) {
-                    $record_found = true;
-
-                    $refundable_amount = BcMath::sub($paymentable->pivot->amount, $paymentable->pivot->refunded, 2);
-
-                    if (BcMath::greaterThan($request_invoice['amount'], $refundable_amount, 2)) {
-                        $invoice = $paymentable;
-
-                        $this->error_msg = ctrans('texts.max_refundable_invoice', ['invoice' => $invoice->hashed_id, 'amount' => $refundable_amount]);
-
-                        return false;
-                    }
-                }
+            if (BcMath::greaterThan($request_invoice['amount'], $refundable_amount)) {
+                $this->error_msg = ctrans('texts.max_refundable_invoice', ['invoice' => $request_invoice['invoice_id'], 'amount' => $refundable_amount]);
+                return false;
             }
         }
 
-        if (! $record_found) {
-            $this->error_msg = ctrans('texts.refund_without_invoices');
-
-            return false;
-        }
+        return true;
     }
 
     /**
@@ -166,6 +171,10 @@ class ValidRefundableRequest implements Rule
         $max_credit_refund = '0';
         if ($payment->credits()->exists()) {
             foreach ($payment->credits as $credit) {
+                if ($credit->pivot->amount <= 0) {
+                    continue;
+                }
+
                 $max_credit_refund = BcMath::add($max_credit_refund, BcMath::sub($credit->pivot->amount, $credit->pivot->refunded, 2), 2);
             }
         }

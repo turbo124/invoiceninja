@@ -58,16 +58,8 @@ class ApplyCreditPayment implements ShouldQueue
      */
     public function handle()
     {
-        /* Update Pivot Record amount */
-        $this->payment->credits->each(function ($cred) {
-            if ($cred->id == $this->credit->id) {
-                $cred->pivot->amount = $this->amount;
-                $cred->pivot->save();
-
-                $cred->paid_to_date += $this->amount;
-                $cred->save();
-            }
-        });
+        // The repository already persisted this application row.
+        // Preserve earlier allocations; update the credit once below.
 
         $credit_balance = $this->credit->balance;
 
