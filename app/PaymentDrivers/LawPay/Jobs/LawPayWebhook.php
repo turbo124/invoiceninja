@@ -15,10 +15,13 @@ namespace App\PaymentDrivers\LawPay\Jobs;
 use App\Jobs\Util\SystemLogger;
 use App\Libraries\MultiDB;
 use App\Models\Company;
+use App\Models\Client;
 use App\Models\CompanyGateway;
 use App\Models\Payment;
 use App\Models\Paymentable;
 use App\Models\SystemLog;
+use App\Utils\BcMath;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -159,58 +162,61 @@ class LawPayWebhook implements ShouldQueue
             $refund_amount = isset($this->payload['amount'])
                 ? round($this->payload['amount'] / 100, 2)
                 : $payment->amount;
-            $refundReference = (string) ($this->payload['refund_id']
+            $refund_reference = (string) ($this->payload['refund_id']
                 ?? $this->payload['event_id']
                 ?? hash('sha256', json_encode($this->payload, JSON_THROW_ON_ERROR)));
 
-            if (collect($payment->refund_meta ?? [])->contains(
-                fn(array $refund): bool => ($refund['gateway_refund_reference'] ?? null) === $refundReference,
-            )) {
-                return;
-            }
+            $payment = DB::connection(config('database.default'))->transaction(function () use ($payment, $company_gateway, $refund_amount, $refund_reference): ?Payment {
+                Client::withTrashed()->where('id', $payment->client_id)->lockForUpdate()->firstOrFail();
+                $payment = Payment::withTrashed()->where('id', $payment->id)
+                    ->where('company_id', $company_gateway->company_id)->lockForUpdate()->firstOrFail();
 
-            if (in_array($payment->status_id, [
-                Payment::STATUS_COMPLETED,
-                Payment::STATUS_PARTIALLY_REFUNDED,
-            ], true)) {
-                $refund_amount = min($refund_amount, max(0, $payment->amount - $payment->refunded));
-
-                if ($refund_amount <= 0) {
-                    return;
+                if ($payment->is_deleted || !in_array($payment->status_id, [Payment::STATUS_COMPLETED, Payment::STATUS_PARTIALLY_REFUNDED], true)
+                    || collect($payment->refund_meta ?? [])->contains(
+                        fn (array $refund): bool => ($refund['gateway_refund_reference'] ?? null) === $refund_reference,
+                    )) {
+                    return null;
                 }
 
-                $invoices = $this->refundInvoices($payment, $refund_amount);
-                $allocatedAmount = array_sum(array_column($invoices, 'amount'));
-                $refundDate = now($payment->company->timezone()?->name ?: config('app.timezone'))->toDateString();
+                $amount_to_refund = min($refund_amount, max(0, BcMath::sub($payment->amount, $payment->refunded)));
+                if ($amount_to_refund <= 0) {
+                    return null;
+                }
+
+                $invoices = $this->refundInvoices($payment, $amount_to_refund);
+                $allocated_amount = BcMath::sum(array_column($invoices, 'amount'));
+                $refund_date = now($payment->company->timezone()?->name ?: config('app.timezone'))->toDateString();
 
                 if ($invoices !== []) {
                     $payment = $payment->refund([
                         'invoices' => $invoices,
-                        'amount' => $allocatedAmount,
-                        'date' => $refundDate,
+                        'amount' => $allocated_amount,
+                        'date' => $refund_date,
                         'gateway_refund' => false,
                         'email_receipt' => false,
                         'via_webhook' => true,
-                        'gateway_refund_reference' => $refundReference,
+                        'gateway_refund_reference' => $refund_reference,
                     ]);
                 }
 
-                if ($refund_amount > $allocatedAmount) {
-                    $payment->recordRefund($refund_amount - $allocatedAmount);
-                }
-
-                if ($invoices === []) {
-                    $payment->refresh();
+                $unapplied_refund = BcMath::sub($amount_to_refund, $allocated_amount);
+                if (BcMath::greaterThan($unapplied_refund, 0)) {
+                    $payment->recordRefund($unapplied_refund);
+                    $payment->client->service()->updatePaidToDate(BcMath::mul($unapplied_refund, -1))->save();
                     $payment->setRefundMeta([
-                        'amount' => $refund_amount,
-                        'date' => $refundDate,
+                        'amount' => $unapplied_refund,
+                        'date' => $refund_date,
                         'gateway_refund' => false,
                         'via_webhook' => true,
-                        'gateway_refund_reference' => $refundReference,
+                        'gateway_refund_reference' => $refund_reference,
                     ]);
                     $payment->saveQuietly();
                 }
 
+                return $payment;
+            }, 3);
+
+            if ($payment) {
                 SystemLogger::dispatch(
                     ['action' => 'webhook_refund', 'amount' => $refund_amount, 'transaction' => $payment->transaction_reference],
                     SystemLog::CATEGORY_GATEWAY_RESPONSE,

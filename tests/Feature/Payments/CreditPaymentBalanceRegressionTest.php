@@ -18,10 +18,16 @@ use App\Factory\InvoiceFactory;
 use App\Factory\InvoiceItemFactory;
 use App\Helpers\Invoice\InvoiceSum;
 use App\Models\Client;
+use App\Models\Activity;
+use App\Models\CompanyGateway;
 use App\Models\Credit;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Paymentable;
+use App\Repositories\CreditRepository;
+use App\Events\Payment\PaymentWasRefunded;
+use App\Listeners\Activity\PaymentRefundedActivity;
+use App\PaymentDrivers\LawPay\Jobs\LawPayWebhook;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Database\Eloquent\Model;
@@ -29,6 +35,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -553,6 +560,30 @@ class CreditPaymentBalanceRegressionTest extends TestCase
         $this->assertEquals(0, $credit->fresh()->paid_to_date);
     }
 
+    #[DataProvider('unallocatedPaymentUpdateProvider')]
+    public function testUnallocatedNegativePaymentCanBeUpdatedAndDeleted(array $allocations): void
+    {
+        $payment = $this->createPayment(-50);
+        $this->assertClientTotals(0, -50, 0);
+
+        $this->putJson('/api/v1/payments/' . $payment->hashed_id, $allocations + [
+            'private_notes' => 'Updated negative payment',
+        ])->assertOk();
+
+        $this->assertEquals('Updated negative payment', $payment->fresh()->private_notes);
+        $this->assertEquals(-50, $payment->fresh()->amount);
+        $this->assertReconciliationEntryPoint('read', 0, -50, 0);
+        $this->deletePayment($payment);
+        $this->assertReconciliationEntryPoint('read', 0, 0, 0);
+    }
+
+    public static function unallocatedPaymentUpdateProvider(): iterable
+    {
+        yield 'omitted allocations' => [[]];
+        yield 'empty allocations' => [['invoices' => [], 'credits' => []]];
+        yield 'null allocations' => [['invoices' => null, 'credits' => null]];
+    }
+
     public function testLinkedCreditDeletionAndRestorationWithRepeatedSourceAllocations(): void
     {
         $invoice = $this->createInvoice(100);
@@ -1023,8 +1054,14 @@ class CreditPaymentBalanceRegressionTest extends TestCase
             case 'negative cancellation':
                 $rows[$marker_index]['refunded'] = -100;
                 break;
+            case 'non-finite cancellation':
+                $rows[$marker_index]['refunded'] = '1e999';
+                break;
             case 'duplicate':
                 $rows[] = $rows[$marker_index];
+                break;
+            case 'duplicate source application':
+                $rows[] = $rows[0];
                 break;
             case 'conflicting duplicate':
                 $duplicate = $rows[$marker_index];
@@ -1072,13 +1109,434 @@ class CreditPaymentBalanceRegressionTest extends TestCase
 
     public static function archivedEvidenceProvider(): iterable
     {
-        foreach (['missing', 'empty', 'malformed', 'foreign credit', 'wrong payment', 'negative cancellation', 'conflicting duplicate',
+        foreach (['missing', 'empty', 'malformed', 'foreign credit', 'wrong payment', 'negative cancellation', 'non-finite cancellation', 'conflicting duplicate',
             'malformed origin', 'unknown origin', 'wrong origin credit', 'invalid reversal state'] as $variation) {
             yield $variation => [$variation, true];
         }
         yield 'identical duplicate counted once' => ['duplicate', false];
+        yield 'identical source application counted once' => ['duplicate source application', false];
         yield 'invoice rows are not credit cancellation' => ['unrelated invoice refund', false];
         yield 'complete legacy archive without origin metadata' => ['legacy untyped archive', false];
+    }
+
+    #[DataProvider('incompleteCancellationHistoryProvider')]
+    public function testIncompleteCancellationHistoryIsRejectedWithoutChangingAccounting(
+        string $variation,
+        bool $delete_second_source,
+        string $entry_point,
+        float $source_amount,
+    ): void {
+        $invoice = $this->createInvoice(100);
+        $first_source = $this->createPayment($source_amount, [[$invoice, 40]]);
+        $second_source = $this->createPayment(60, [[$invoice, 60]]);
+        $credit = $this->createLinkedCredit($invoice, 100);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$credit->hashed_id]])->assertOk();
+        $this->deletePayment($first_source);
+        if ($delete_second_source) {
+            $this->deletePayment($second_source);
+        }
+        $this->assertClientTotals(0, 0, 0);
+
+        $legacy_payment = Payment::withTrashed()->findOrFail($first_source->id);
+        $meta = $legacy_payment->meta;
+        unset($meta->credit_cancellations);
+        if ($variation === 'missing archive') {
+            unset($meta->deleted_applications);
+        } elseif ($variation === 'empty archive') {
+            $meta->deleted_applications = [];
+        } elseif ($variation === 'missing cancellation') {
+            $meta->deleted_applications = array_values(array_filter($meta->deleted_applications,
+                fn ($row) => $row->paymentable_type !== Credit::class));
+        } elseif ($variation === 'missing source application') {
+            $meta->deleted_applications = array_values(array_filter($meta->deleted_applications,
+                fn ($row) => $row->paymentable_type !== 'invoices'));
+        } else {
+            foreach ($meta->deleted_applications as $row) {
+                if ($row->paymentable_type === Credit::class && $row->amount == 0) {
+                    $row->refunded = $variation === 'understated cancellation' ? 20 : 60;
+                }
+            }
+        }
+        $legacy_payment->meta = $meta;
+        $legacy_payment->saveQuietly();
+        $before = $this->accountingState();
+        $archive_before = json_encode($legacy_payment->fresh()->meta);
+
+        if ($entry_point === 'repair') {
+            $this->client->fresh()->service()->calculatePaidToDate();
+        } elseif ($entry_point === 'scan') {
+            $this->assertCount(0, $this->paidToDateCandidates(), 'Ambiguous history must not produce a repair candidate.');
+        } else {
+            try {
+                if ($entry_point === 'restore') {
+                    app(CreditRepository::class)->restore($credit->fresh());
+                } else {
+                    $this->client->fresh()->service()->getPaidToDate();
+                }
+                $this->fail('Incomplete or inconsistent cancellation evidence must require manual review.');
+            } catch (\LogicException $exception) {
+                $this->assertStringContainsString('manual review', $exception->getMessage());
+            }
+        }
+
+        $this->assertEquals($before, $this->accountingState(), 'Rejected history must leave all accounting unchanged.');
+        $this->assertSame($archive_before, json_encode($legacy_payment->fresh()->meta));
+    }
+
+    public static function incompleteCancellationHistoryProvider(): iterable
+    {
+        foreach (['missing archive', 'empty archive', 'missing cancellation', 'missing source application', 'understated cancellation', 'overstated cancellation'] as $variation) {
+            foreach ($variation === 'understated cancellation' ? [40, 80] : [40] as $source_amount) {
+                foreach ([false, true] as $delete_second_source) {
+                    foreach (['read', 'repair', 'scan', 'restore'] as $entry_point) {
+                        yield $variation . " / source {$source_amount} / " . ($delete_second_source ? 'both sources deleted' : 'one source live') . " / {$entry_point}" => [
+                            $variation, $delete_second_source, $entry_point, $source_amount,
+                        ];
+                    }
+                }
+            }
+        }
+    }
+
+    #[DataProvider('sourcePaymentDeletionProvider')]
+    public function testCancellationValidationAllowsRefundsOfUnappliedCash(bool $delete_source): void
+    {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(150);
+        $this->postJson('/api/v1/payments/refund', [
+            'id' => $payment->hashed_id, 'amount' => 20, 'date' => '2026-12-02',
+            'gateway_refund' => false, 'email_receipt' => false,
+        ])->assertOk();
+        $this->putJson('/api/v1/payments/' . $payment->hashed_id, [
+            'invoices' => [['invoice_id' => $invoice->hashed_id, 'amount' => 100]],
+        ])->assertOk();
+        $credit = $this->createLinkedCredit($invoice, 60);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$credit->hashed_id]])->assertOk();
+        if ($delete_source) {
+            $this->deletePayment($payment);
+        }
+
+        foreach (['read', 'repair', 'scan'] as $entry_point) {
+            $this->assertReconciliationEntryPoint($entry_point, 0, $delete_source ? 0 : 70, 0);
+        }
+    }
+
+    #[DataProvider('sourcePaymentDeletionProvider')]
+    public function testCancellationValidationAccountsForRefundedCreditApplications(bool $delete_source): void
+    {
+        $invoice = $this->createInvoice(150);
+        $ordinary_credit = $this->createCredit(50);
+        $payment = $this->createPayment(100, [[$invoice, 150]], [[$ordinary_credit, 50]]);
+        $this->refundInvoicePayment($payment, $invoice, 25);
+        $linked_credit = $this->createLinkedCredit($invoice, 100);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$linked_credit->hashed_id]])->assertOk();
+        if ($delete_source) {
+            $this->deletePayment($payment);
+        }
+
+        foreach (['read', 'repair', 'scan'] as $entry_point) {
+            $this->assertReconciliationEntryPoint($entry_point, 0, $delete_source ? 0 : 25, $delete_source ? 50 : 25);
+        }
+    }
+
+    public static function sourcePaymentDeletionProvider(): iterable
+    {
+        yield 'live source' => [false];
+        yield 'deleted source' => [true];
+    }
+
+    #[DataProvider('unrelatedUnappliedRefundProvider')]
+    public function testDeletedUnappliedRefundHistoryDoesNotHideOrInventCreditCancellations(
+        float $refund_amount,
+        bool $delete_source,
+        string $entry_point,
+        string $evidence,
+    ): void {
+        $unapplied = $this->createPayment(50);
+        $this->postJson('/api/v1/payments/refund', [
+            'id' => $unapplied->hashed_id, 'amount' => $refund_amount, 'date' => '2026-12-02',
+            'gateway_refund' => false, 'email_receipt' => false,
+        ])->assertOk();
+        $this->deletePayment($unapplied);
+        $unapplied = Payment::withTrashed()->findOrFail($unapplied->id);
+        $this->assertSame([], $unapplied->meta->deleted_applications);
+        if ($evidence !== 'complete') {
+            $refund_meta = $unapplied->refund_meta;
+            $refund_meta[0]['amount'] = $refund_amount - 1;
+            $unapplied->refund_meta = match ($evidence) {
+                'missing' => [],
+                'malformed' => 'invalid',
+                default => $refund_meta,
+            };
+            $unapplied->saveQuietly();
+        }
+
+        $invoice = $this->createInvoice(100);
+        $source = $this->createPayment(100, [[$invoice, 100]]);
+        $credit = $this->createLinkedCredit($invoice, 100);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$credit->hashed_id]])->assertOk();
+        if ($delete_source) {
+            $this->deletePayment($source);
+        }
+
+        if ($evidence === 'complete') {
+            if ($entry_point === 'restore') {
+                $this->postJson('/api/v1/credits/bulk?action=restore', ['ids' => [$credit->hashed_id]])->assertOk();
+                $this->assertReconciliationEntryPoint('read', 0, $delete_source ? -100 : 0, 100);
+            } else {
+                $this->assertReconciliationEntryPoint($entry_point, 0, 0, 0);
+            }
+        } else {
+            $this->client->fresh()->forceFill(['paid_to_date' => 17.25])->saveQuietly();
+            $before = $this->accountingState();
+            if ($entry_point === 'repair') {
+                $this->client->fresh()->service()->calculatePaidToDate();
+            } elseif ($entry_point === 'scan') {
+                $this->assertCount(0, $this->paidToDateCandidates());
+            } else {
+                try {
+                    if ($entry_point === 'restore') {
+                        app(CreditRepository::class)->restore($credit->fresh());
+                    } else {
+                        $this->client->fresh()->service()->getPaidToDate();
+                    }
+                    $this->fail('Unproven refunds must still require manual review.');
+                } catch (\LogicException $exception) {
+                    $this->assertStringContainsString('manual review', $exception->getMessage());
+                }
+            }
+            $this->assertEquals($before, $this->accountingState());
+        }
+        $this->assertSame(json_encode($unapplied->meta), json_encode($unapplied->fresh()->meta));
+        $this->assertSame($unapplied->refund_meta, $unapplied->fresh()->refund_meta);
+    }
+
+    public static function unrelatedUnappliedRefundProvider(): iterable
+    {
+        foreach (['read', 'repair', 'scan', 'restore'] as $entry_point) {
+            foreach ([10, 50] as $refund_amount) {
+                foreach ([false, true] as $delete_source) {
+                    yield "complete / refund {$refund_amount} / source deleted " . (int) $delete_source . " / {$entry_point}" => [
+                        $refund_amount, $delete_source, $entry_point, 'complete',
+                    ];
+                }
+            }
+            foreach (['missing', 'inconsistent', 'malformed'] as $evidence) {
+                yield "{$evidence} / {$entry_point}" => [10, false, $entry_point, $evidence];
+            }
+        }
+    }
+
+    #[DataProvider('lawPayCashRefundProvider')]
+    public function testLawPayRefundsRetainBothCashPortionsAndReconcile(
+        float $refund_amount,
+        float $credit_balance,
+        float $paid_to_date,
+        bool $delete_source,
+    ): void {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(150, [[$invoice, 100]]);
+        $credit = $this->createLinkedCredit($invoice, 100);
+        $job = $this->lawPayRefundJob($payment, $refund_amount, 'balance-refund');
+        $job->handle();
+
+        $payment = $payment->fresh();
+        $this->assertEquals($refund_amount, $payment->refunded);
+        $this->assertEquals(min(100, $refund_amount), $payment->invoices->first()->pivot->refunded);
+        $this->assertEquals($credit_balance, $credit->fresh()->balance);
+        $this->assertCount($refund_amount > 100 ? 2 : 1, $payment->refund_meta);
+        if ($refund_amount > 100) {
+            $this->assertEquals($refund_amount - 100, $payment->refund_meta[1]['amount']);
+            $this->assertArrayNotHasKey('invoices', $payment->refund_meta[1]);
+        }
+        $before = $this->accountingState();
+        $refund_meta = $payment->refund_meta;
+        $job->handle();
+        $this->assertEquals($before, $this->accountingState());
+        $this->assertSame($refund_meta, $payment->fresh()->refund_meta);
+
+        if ($delete_source) {
+            $this->deletePayment($payment);
+        }
+        foreach (['read', 'repair', 'scan'] as $entry_point) {
+            $this->assertReconciliationEntryPoint($entry_point, 0, $delete_source ? -$credit_balance : $paid_to_date, $credit_balance);
+        }
+    }
+
+    public static function lawPayCashRefundProvider(): iterable
+    {
+        foreach ([[25, 75, 50], [100, 0, 50], [120, 0, 30], [150, 0, 0]] as $scenario) {
+            foreach ([false, true] as $delete_source) {
+                yield "refund {$scenario[0]} / source deleted " . (int) $delete_source => [...$scenario, $delete_source];
+            }
+        }
+    }
+
+    public function testLawPaySequentialRefundsShareAllocatedAndUnappliedCash(): void
+    {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(200, [[$invoice, 100]]);
+        $this->createLinkedCredit($invoice, 100);
+        $this->lawPayRefundJob($payment, 120, 'balance-refund-first')->handle();
+        $second_job = $this->lawPayRefundJob($payment->fresh(), 30, 'balance-refund-second');
+        $second_job->handle();
+        $this->assertEquals(150, $payment->fresh()->refunded);
+        $this->assertCount(3, $payment->fresh()->refund_meta);
+        $this->assertClientTotals(0, 50, 0);
+        $before = $this->accountingState();
+        $second_job->handle();
+        $this->assertEquals($before, $this->accountingState());
+        foreach (['read', 'repair', 'scan'] as $entry_point) {
+            $this->assertReconciliationEntryPoint($entry_point, 0, 50, 0);
+        }
+    }
+
+    #[DataProvider('unappliedLawPayRefundProvider')]
+    public function testLawPayUnappliedRefundKeepsItsEmptyArchiveReconcilable(float $refund_amount): void
+    {
+        $payment = $this->createPayment(150);
+        $job = $this->lawPayRefundJob($payment, $refund_amount, 'unapplied-balance-refund');
+        Event::listen(PaymentWasRefunded::class, function (PaymentWasRefunded $event) {
+            app(PaymentRefundedActivity::class)->handle($event);
+        });
+        $job->handle();
+        $this->assertClientTotals(0, 150 - $refund_amount, 0);
+        $this->assertEquals($refund_amount, $payment->fresh()->refunded);
+        $this->assertCount(1, $payment->fresh()->refund_meta);
+        $before = $this->accountingState();
+        $job->handle();
+        $this->assertEquals($before, $this->accountingState());
+        $this->assertSame(1, Activity::query()->where('payment_id', $payment->id)
+            ->where('activity_type_id', Activity::REFUNDED_PAYMENT)->count());
+        $this->deletePayment($payment);
+        $invoice = $this->createInvoice(100);
+        $this->createPayment(100, [[$invoice, 100]]);
+        $credit = $this->createLinkedCredit($invoice, 100);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$credit->hashed_id]])->assertOk();
+        $this->assertReconciliationEntryPoint('read', 0, 0, 0);
+        $this->postJson('/api/v1/credits/bulk?action=restore', ['ids' => [$credit->hashed_id]])->assertOk();
+        $this->assertReconciliationEntryPoint('read', 0, 0, 100);
+    }
+
+    public static function unappliedLawPayRefundProvider(): iterable
+    {
+        yield 'partial refund' => [20];
+        yield 'full refund' => [150];
+    }
+
+    #[DataProvider('sourcePaymentDeletionProvider')]
+    public function testLegacyLawPayCashTotalsRemainReconcilableWithoutChangingHistory(bool $delete_source): void
+    {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(150, [[$invoice, 100]]);
+        $this->createLinkedCredit($invoice, 100);
+        $this->lawPayRefundJob($payment, 120, 'legacy-balance-refund')->handle();
+        $payment = $payment->fresh();
+        $payment->refund_meta = array_slice($payment->refund_meta, 0, 1);
+        $payment->saveQuietly();
+        if ($delete_source) {
+            $this->deletePayment($payment);
+        }
+        $refund_meta = $payment->fresh()->refund_meta;
+        foreach (['read', 'repair', 'scan'] as $entry_point) {
+            $this->assertReconciliationEntryPoint($entry_point, 0, $delete_source ? 0 : 30, 0);
+        }
+        $this->assertSame($refund_meta, $payment->fresh()->refund_meta);
+    }
+
+    #[DataProvider('sourcePaymentDeletionProvider')]
+    public function testUnattributedCashCannotConcealADeletedCreditCancellation(bool $delete_source): void
+    {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(150);
+        $this->postJson('/api/v1/payments/refund', [
+            'id' => $payment->hashed_id, 'amount' => 20, 'date' => '2026-12-02',
+            'gateway_refund' => false, 'email_receipt' => false,
+        ])->assertOk();
+        $this->putJson('/api/v1/payments/' . $payment->hashed_id, [
+            'invoices' => [['invoice_id' => $invoice->hashed_id, 'amount' => 100]],
+        ])->assertOk();
+        $credit = $this->createLinkedCredit($invoice, 60);
+        $this->postJson('/api/v1/credits/bulk?action=delete', ['ids' => [$credit->hashed_id]])->assertOk();
+        if ($delete_source) {
+            $this->deletePayment($payment);
+        }
+        $payment = $payment->fresh();
+        $payment->refund_meta = [];
+        $payment->saveQuietly();
+        $this->client->fresh()->forceFill(['paid_to_date' => 87.25])->saveQuietly();
+        $before = $this->accountingState();
+        $this->client->fresh()->service()->calculatePaidToDate();
+        $this->assertEquals($before, $this->accountingState());
+        $this->assertCount(0, $this->paidToDateCandidates());
+        $this->assertSame([], $payment->fresh()->refund_meta);
+        $this->expectException(\LogicException::class);
+        $this->client->fresh()->service()->getPaidToDate();
+    }
+
+    public function testLawPayMixedRefundFailureRollsBackBothCashPortions(): void
+    {
+        $invoice = $this->createInvoice(100);
+        $payment = $this->createPayment(150, [[$invoice, 100]]);
+        $this->createLinkedCredit($invoice, 100);
+        $job = $this->lawPayRefundJob($payment, 120, 'balance-refund-retry');
+        $before = $this->accountingState();
+        $fail_write = true;
+        DB::listen(function (QueryExecuted $query) use (&$fail_write) {
+            if (!$fail_write || !str_starts_with($query->sql, 'update') || !str_contains($query->sql, 'refund_meta')) {
+                return;
+            }
+            foreach ($query->bindings as $binding) {
+                $refund_meta = is_string($binding) ? json_decode($binding, true) : null;
+                if (is_array($refund_meta) && count($refund_meta) === 2
+                    && ($refund_meta[1]['gateway_refund_reference'] ?? null) === 'balance-refund-retry') {
+                    throw new \RuntimeException('Injected failure after writing unapplied refund metadata.');
+                }
+            }
+        });
+        Event::fake([PaymentWasRefunded::class]);
+        try {
+            $job->handle();
+            $this->fail('The injected write failure must propagate to the queued job.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Injected failure after writing unapplied refund metadata.', $exception->getMessage());
+        }
+        $this->assertEquals($before, $this->accountingState());
+        $this->assertEmpty($payment->fresh()->refund_meta);
+        Event::assertNotDispatched(PaymentWasRefunded::class);
+
+        $fail_write = false;
+        $job->handle();
+        $this->assertEquals(120, $payment->fresh()->refunded);
+        $this->assertCount(2, $payment->fresh()->refund_meta);
+        $this->assertReconciliationEntryPoint('read', 0, 30, 0);
+        Event::assertDispatchedTimes(PaymentWasRefunded::class, 1);
+        $after = $this->accountingState();
+        $job->handle();
+        $this->assertEquals($after, $this->accountingState());
+        Event::assertDispatchedTimes(PaymentWasRefunded::class, 1);
+    }
+
+    private function lawPayRefundJob(Payment $payment, float $amount, string $refund_reference): LawPayWebhook
+    {
+        if (!$payment->company_gateway_id) {
+            $company_gateway = new CompanyGateway();
+            $company_gateway->company_id = $this->company->id;
+            $company_gateway->user_id = $this->user->id;
+            $company_gateway->gateway_key = 'f4lafbnygsmkflagbqp7zqnfpgeoekdn';
+            $company_gateway->config = encrypt(json_encode(['testMode' => true]));
+            $company_gateway->fees_and_limits = '';
+            $company_gateway->save();
+            $payment->company_gateway_id = $company_gateway->id;
+        }
+        $payment->transaction_reference = 'balance-lawpay-' . $payment->id;
+        $payment->saveQuietly();
+
+        return new LawPayWebhook([
+            'id' => $payment->transaction_reference, 'status' => 'refunded',
+            'event' => 'charge.refund.completed', 'amount' => $amount * 100,
+            'refund_id' => $refund_reference,
+        ], $this->company->company_key, $payment->company_gateway_id);
     }
 
     #[DataProvider('cashRedemptionCancellationProvider')]

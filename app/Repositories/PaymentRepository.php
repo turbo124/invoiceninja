@@ -198,6 +198,10 @@ class PaymentRepository extends BaseRepository
     {
         $invoice_data = $data['invoices'] ?? [];
         $credit_data = $data['credits'] ?? [];
+        if ($invoice_data === [] && $credit_data === []) {
+            return;
+        }
+
         if (count($invoice_data) !== count(array_unique(array_column($invoice_data, 'invoice_id')))
             || count($credit_data) !== count(array_unique(array_column($credit_data, 'credit_id')))) {
             throw ValidationException::withMessages(['invoices' => 'Duplicate invoice or credit allocations are not allowed.']);

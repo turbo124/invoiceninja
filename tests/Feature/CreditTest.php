@@ -757,7 +757,9 @@ class CreditTest extends TestCase
         $this->assertEquals(Credit::STATUS_SENT, $credit->status_id);
         $this->assertEquals(100, $client->credit_balance);
         $this->assertEquals(0, $client->balance);
-        $this->assertEquals(0, $client->paid_to_date);
+        // The available credit remains a liability after its source cash is deleted.
+        $this->assertEquals(-100, $client->paid_to_date);
+        $this->assertEquals(-100, $client->service()->getPaidToDate());
         $this->assertEquals(0, $i->balance);
         $this->assertEquals(\App\Models\Invoice::STATUS_REVERSED, $i->status_id);
     }

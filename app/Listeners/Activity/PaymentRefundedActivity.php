@@ -52,6 +52,6 @@ class PaymentRefundedActivity implements ShouldQueue
         $fields->activity_type_id = Activity::REFUNDED_PAYMENT;
         $fields->payment_id = $event->payment->id;
 
-        $this->activity_repo->save($fields, $event->client, $event->event_vars);
+        $this->activity_repo->save($fields, $event->payment, $event->event_vars);
     }
 }

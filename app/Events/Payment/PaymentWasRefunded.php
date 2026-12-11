@@ -14,12 +14,13 @@ namespace App\Events\Payment;
 
 use App\Models\Company;
 use App\Models\Payment;
+use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Queue\SerializesModels;
 
 /**
  * Class PaymentWasRefunded.
  */
-class PaymentWasRefunded
+class PaymentWasRefunded implements ShouldDispatchAfterCommit
 {
     use SerializesModels;
 
