@@ -184,8 +184,12 @@ return [
 
         'sentinel-default' => array_merge(
             array_map(
-                function ($a, $b) {
-                    return ['host' => $a, 'port' => $b, 'password' => env('REDIS_PASSWORD')];
+                function ($host, $port) {
+                    return [
+                        'host' => $host,
+                        'port' => $port,
+                        'password' => env('REDIS_SENTINEL_PASSWORD', null),
+                    ];
                 },
                 explode(',', env('REDIS_HOST', 'localhost')),
                 explode(',', env('REDIS_PORT', 26379))
@@ -205,8 +209,12 @@ return [
 
         'sentinel-cache' => array_merge(
             array_map(
-                function ($a, $b) {
-                    return ['host' => $a, 'port' => $b, 'password' => env('REDIS_PASSWORD')];
+                function ($host, $port) {
+                    return [
+                        'host' => $host,
+                        'port' => $port,
+                        'password' => env('REDIS_SENTINEL_PASSWORD', null),
+                    ];
                 },
                 explode(',', env('REDIS_HOST', 'localhost')),
                 explode(',', env('REDIS_PORT', 26379))
