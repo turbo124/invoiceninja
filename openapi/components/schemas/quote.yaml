@@ -98,6 +98,15 @@
           description: 'An array of objects which define the line items of the quote'
           items:
             $ref: '#/components/schemas/InvoiceItem'
+        proposal:
+          type: object
+          nullable: true
+          description: 'Versioned proposal configuration. See QuoteRequest.proposal for the authoring contract.'
+        proposal_offer:
+          type: object
+          nullable: true
+          readOnly: true
+          description: 'Original offered line_items, partial and selected_options for an accepted proposal. Used to clone the original offer; finalized line_items remain the selected financial scope.'
         amount:
           description: 'The total amount of the quote before taxes and discounts'
           type: number

@@ -25,6 +25,19 @@ class QuoteRepository extends BaseRepository
 {
     public function save($data, Quote $quote): ?Quote
     {
+        $candidate = clone $quote;
+        $candidate->fill($data);
+        if ($candidate->hasProposal()) {
+            $items = (array) $candidate->line_items;
+            if (in_array($quote->status_id, [Quote::STATUS_APPROVED, Quote::STATUS_CONVERTED], true)) {
+                $items = $quote->backup?->option_selection['line_items'] ?? $items;
+            }
+            $configuration = app(\App\Services\Quote\QuoteProposal::class)->validate($candidate->proposal, $items);
+            if (array_key_exists('proposal', $data)) {
+                $data['proposal'] = $configuration;
+            }
+        }
+
         if (! $quote->id) {
             return $this->alternativeSave($data, $quote);
         }

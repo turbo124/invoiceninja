@@ -33,6 +33,8 @@ class InvoiceItem
 
     public $is_optional = false;
 
+    public $quote_item_id = '';
+
     public $tax_name1 = '';
 
     public $tax_rate1 = 0;
@@ -92,6 +94,7 @@ class InvoiceItem
         'discount' => 'float',
         'is_amount_discount' => 'bool',
         'is_optional' => 'bool',
+        'quote_item_id' => 'string',
         'tax_name1' => 'string',
         'tax_name2' => 'string',
         'tax_name3' => 'string',

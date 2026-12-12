@@ -88,6 +88,9 @@
                                         </form>
                                     @endif
                                     @include('portal.ninja2020.quotes.includes.financials', ['quote' => $selected_quote, 'line_items' => $selected_quote->line_items, 'interactive' => false])
+                                    @if($quote->hasProposal())
+                                        @include('portal.ninja2020.quotes.includes.proposal-agreement')
+                                    @endif
                                 </div>
                             @endif
                             <dl>

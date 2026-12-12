@@ -55,6 +55,9 @@ class QuoteService
 
     public function convertToProject(): Project
     {
+        if ($this->quote->hasProposal() && ($this->quote->backup?->option_selection['state'] ?? null) !== \App\DataMapper\QuoteBackup::STATE_ACCEPTED) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['proposal' => 'Approve the selected proposal scope before converting it.']);
+        }
         $project = (new ConvertQuoteToProject($this->quote))->run();
 
         return $project;
@@ -62,6 +65,9 @@ class QuoteService
 
     public function convert(): self
     {
+        if ($this->quote->hasProposal() && ($this->quote->backup?->option_selection['state'] ?? null) !== \App\DataMapper\QuoteBackup::STATE_ACCEPTED) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['proposal' => 'Approve the selected proposal scope before converting it.']);
+        }
         if ($this->quote->invoice_id) {
             throw new QuoteConversion();
         }
@@ -146,6 +152,9 @@ class QuoteService
 
     public function approve($contact = null): self
     {
+        if ($this->quote->hasProposal() && (! $this->quote->hasOptionSelection() || $this->quote->hasOptions())) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['proposal' => 'Review and confirm the proposal scope before approval.']);
+        }
         $this->acceptOptionSelection()->setStatus(Quote::STATUS_APPROVED)->applyNumber()->save();
 
         if (! $contact) {
@@ -208,6 +217,15 @@ class QuoteService
                 ->lockForUpdate()
                 ->findOrFail($this->quote->id);
             $this->quote->refresh();
+
+            if ($this->quote->hasProposal()) {
+                if (! $this->quote->hasPendingOptionSelection()) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['proposal' => 'Review and confirm the proposal scope before approval.']);
+                }
+                app(QuoteOptions::class)->assertConfirmed($this->quote);
+                $this->quote = app(QuoteOptions::class)->apply($this->quote);
+                $this->acceptOptionSelection();
+            }
 
             if ($this->quote->hasOptionSelection()
                 && ($this->quote->backup->option_selection['state'] ?? QuoteBackup::STATE_PENDING_ACCEPTANCE)

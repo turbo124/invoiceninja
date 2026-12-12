@@ -376,6 +376,8 @@ Route::group(['middleware' => ['throttle:api', 'token_auth', 'valid_json','local
     Route::get('purchase_order/{invitation_key}/download', [PurchaseOrderController::class, 'downloadPdf'])->name('purchase_orders.downloadPdf');
     Route::get('purchase_order/{invitation_key}/download_e_purchase_order', [PurchaseOrderController::class, 'downloadEPurchaseOrder'])->name('purchase_orders.downloadEPurchaseOrder');
 
+    Route::post('quotes/proposal/preview', [\App\Http\Controllers\QuoteProposalController::class, 'preview'])->name('quotes.proposal.preview');
+    Route::post('quotes/proposal/pricing', [\App\Http\Controllers\QuoteProposalController::class, 'pricing'])->name('quotes.proposal.pricing');
     Route::resource('quotes', QuoteController::class); // name = (quotes. index / create / show / update / destroy / edit
     Route::get('quotes/{quote}/{action}', [QuoteController::class, 'action'])->name('quotes.action');
     Route::post('quotes/bulk', [QuoteController::class, 'bulk'])->name('quotes.bulk');

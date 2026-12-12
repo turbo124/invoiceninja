@@ -124,6 +124,140 @@ class QuoteOptionsTest extends TestCase
             ->assertSee('Chimney repairs');
     }
 
+    private function configureProposal(): Quote
+    {
+        $items = [];
+        foreach ([['Included work', 100, false], ['Design', 40, true], ['Build', 20, true], ['Growth', 90, true], ['Training', 15, true]] as $index => [$title, $cost, $optional]) {
+            $item = new InvoiceItem();
+            $item->quote_item_id = 'proposal-line-' . $index;
+            $item->product_key = $title;
+            $item->quantity = 1;
+            $item->cost = $cost;
+            $item->is_optional = $optional;
+            $items[] = $item;
+        }
+        $this->quote->line_items = $items;
+        $this->quote->proposal = [
+            'schema_version' => 1, 'layout' => 'comparison', 'title' => 'Your website', 'introduction' => 'A project built for you.',
+            'groups' => [[
+                'id' => 'website', 'title' => 'Website packages', 'description' => '', 'selection' => 'single', 'required' => true,
+                'max_selections' => null, 'default_option_ids' => ['essential'], 'recommended_option_id' => 'growth',
+                'presentation' => 'comparison', 'features' => [['id' => 'revisions', 'label' => 'Revision rounds']],
+                'options' => [
+                    ['id' => 'essential', 'title' => 'Essential package', 'description' => 'Focused launch', 'item_ids' => ['proposal-line-1', 'proposal-line-2'], 'features' => ['revisions' => '1']],
+                    ['id' => 'growth', 'title' => 'Growth package', 'description' => 'Room to grow', 'item_ids' => ['proposal-line-3'], 'features' => ['revisions' => '3']],
+                ],
+            ]],
+        ];
+        $this->quote->saveQuietly();
+
+        return $this->quote->refresh();
+    }
+
+    public function testProposalDefaultsPackagesAndExtrasUseTheExistingApprovalPath(): void
+    {
+        $this->withoutExceptionHandling();
+        $quote = $this->configureProposal();
+        $original = $quote->getRawOriginal('line_items');
+        $component = Livewire::test(QuoteOptions::class, ['quote_id' => $quote->hashed_id])
+            ->assertSet('selected_options', [1, 2])
+            ->assertSee('Essential package')->assertSee('Growth package')->assertSee('Included work')->assertSee('Training')
+            ->call('choosePackage', 'growth')->assertSet('selected_options', [3])
+            ->call('toggleSelectedOption', 4)->assertSet('selected_options', [3, 4]);
+        $this->assertEquals(225.5, $component->get('preview')->amount);
+        $this->assertSame($original, $quote->fresh()->getRawOriginal('line_items'));
+        $component->call('continueApproval')->assertHasNoErrors();
+        $selection = $quote->fresh()->backup->option_selection;
+        $this->assertSame($quote->proposal, $selection['proposal']);
+        $this->get(route('client.quote.show', $quote->hashed_id))->assertOk()->assertSee('Growth package');
+        $this->post(route('client.quotes.bulk'), [
+            '_token' => csrf_token(), 'quotes' => [$quote->hashed_id], 'action' => 'approve', 'process' => 'true', 'selection_key' => $selection['key'],
+        ])->assertSessionHasNoErrors()->assertRedirectToRoute('client.quote.show', $quote->hashed_id);
+        $approved = $quote->fresh();
+        $this->assertSame(Quote::STATUS_APPROVED, $approved->status_id);
+        $this->assertEquals(225.5, $approved->amount);
+        $this->assertSame(['Included work', 'Growth', 'Training'], array_column($approved->line_items, 'product_key'));
+    }
+
+    public function testProposalConfirmationRejectsPartialAndMissingRequiredPackages(): void
+    {
+        $quote = $this->configureProposal();
+        $service = app(QuoteOptionsService::class);
+        foreach ([[], [1], [1, 2, 3]] as $selected) {
+            try {
+                $service->confirmSelection($quote, $selected, $service->revision($quote));
+                $this->fail('Invalid scope was confirmed.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('selected_options', $exception->errors());
+                $this->assertFalse($quote->fresh()->hasOptionSelection());
+            }
+        }
+    }
+
+    public function testProposalConfigurationChangeInvalidatesAnExistingReview(): void
+    {
+        $quote = $this->configureProposal();
+        $service = app(QuoteOptionsService::class);
+        $quote = $service->confirmSelection($quote, [1, 2], $service->revision($quote));
+        $configuration = $quote->proposal;
+        $configuration['groups'][0]['options'][0]['features']['revisions'] = '2';
+        $saved = app(QuoteRepository::class)->save(['proposal' => $configuration], $quote);
+        $this->assertFalse($saved->hasOptionSelection());
+        $this->assertCount(5, $saved->line_items);
+        $this->assertSame('2', $saved->proposal['groups'][0]['options'][0]['features']['revisions']);
+    }
+
+    public function testProposalSelectedFeaturesAreIncludedInSigningHtmlAndConversion(): void
+    {
+        $quote = $this->configureProposal();
+        $service = app(QuoteOptionsService::class);
+        $quote = $service->confirmSelection($quote, [3], $service->revision($quote));
+        $html = $service->documentHtml($service->selectedQuote($quote));
+        $this->assertStringContainsString('Growth package', $html);
+        $this->assertStringContainsString('Revision rounds', $html);
+        $this->assertStringNotContainsString('Essential package', $html);
+        $settings = $quote->client->settings;
+        $settings->auto_convert_quote = true;
+        $quote->client->settings = $settings;
+        $quote->client->save();
+        $this->get(route('client.quote.show', $quote->hashed_id))->assertOk();
+        $this->post(route('client.quotes.bulk'), [
+            '_token' => csrf_token(), 'quotes' => [$quote->hashed_id], 'action' => 'approve', 'process' => 'true', 'selection_key' => $quote->backup->option_selection['key'],
+        ])->assertSessionHasNoErrors();
+        $invoice = $quote->fresh()->invoice;
+        $this->assertNotNull($invoice);
+        $this->assertEquals(209, $invoice->amount);
+        $this->assertSame(['Included work', 'Growth'], array_column($invoice->line_items, 'product_key'));
+    }
+
+    public function testProposalCannotBeApprovedAdministrativelyWithoutExplicitScope(): void
+    {
+        $quote = $this->configureProposal();
+        $this->expectException(ValidationException::class);
+        $quote->service()->approveWithNoCoversion();
+    }
+
+    public function testProposalWithOnlyRequiredWorkStillHasReviewAndApproval(): void
+    {
+        $quote = $this->configureProposal();
+        $configuration = $quote->proposal;
+        $configuration['groups'] = [];
+        $quote->line_items = [$quote->line_items[0]];
+        $quote->proposal = $configuration;
+        $quote->saveQuietly();
+        $this->assertFalse($quote->hasOptions());
+        $this->get(route('client.quote.options', $quote->hashed_id))->assertOk();
+        Livewire::test(QuoteOptions::class, ['quote_id' => $quote->hashed_id])
+            ->assertSee('Included work')->call('continueApproval')->assertHasNoErrors();
+        $selection = $quote->fresh()->backup->option_selection;
+        $this->get(route('client.quote.show', $quote->hashed_id))->assertOk();
+        $this->post(route('client.quotes.bulk'), [
+            '_token' => csrf_token(), 'quotes' => [$quote->hashed_id], 'action' => 'approve', 'process' => 'true', 'selection_key' => $selection['key'],
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(Quote::STATUS_APPROVED, $quote->fresh()->status_id);
+        $this->assertCount(1, $quote->fresh()->line_items);
+    }
+
     public function testSelectionsRecalculateTaxesAndDiscountsWithoutSavingTheQuote(): void
     {
         $original_items = $this->quote->getRawOriginal('line_items');

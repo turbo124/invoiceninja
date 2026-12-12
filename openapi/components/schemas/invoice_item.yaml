@@ -36,6 +36,10 @@
           type: boolean
           example: false
           description: 'Indicates whether the discount applied to the product offered for this line item is a fixed amount or a percentage'
+        quote_item_id:
+          type: string
+          maxLength: 100
+          description: 'Persistent quote-local identity for proposal item references; retain when reordering and generate a new ID when duplicating an item.'
         is_optional:
           type: boolean
           example: false

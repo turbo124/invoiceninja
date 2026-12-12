@@ -209,7 +209,14 @@ class PdfService
             return $html;
         }
 
-        return (new QuoteItemTable())->render($html, $this->getLineItems(), $this->options['selected_options'] ?? null);
+        $html = (new QuoteItemTable())->render($html, $this->getLineItems(), $this->options['selected_options'] ?? null);
+        if ($this->config->entity->hasProposal()) {
+            $agreement = view('portal.ninja2020.quotes.includes.proposal-agreement', ['quote' => $this->config->entity])->render();
+            $position = strripos($html, '</body>');
+            $html = $position === false ? $html . $agreement : substr_replace($html, $agreement, $position, 0);
+        }
+
+        return $html;
     }
 
     /**

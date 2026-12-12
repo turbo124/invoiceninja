@@ -19,6 +19,9 @@ class CloneQuoteToPurchaseOrderFactory
 {
     public static function create(Quote $quote, $user_id): ?PurchaseOrder
     {
+        if ($quote->hasProposal() && ($quote->backup?->option_selection['state'] ?? null) !== \App\DataMapper\QuoteBackup::STATE_ACCEPTED) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['proposal' => 'Approve the selected proposal scope before converting it.']);
+        }
 
         $line_items = collect($quote->line_items)->map(function ($item) {
             $item->cost = $item->product_cost;

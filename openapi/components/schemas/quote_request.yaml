@@ -45,6 +45,30 @@
           description: 'An array of objects which define the line items of the quote'
           items:
             $ref: '#/components/schemas/InvoiceItem'
+        proposal:
+          type: object
+          nullable: true
+          description: 'Versioned proposal presentation and package configuration. Omit to preserve it. Package item_ids reference persistent quote_item_id values on optional line items. Required line items are always included.'
+          required: [schema_version, layout, title, introduction, groups]
+          properties:
+            schema_version:
+              type: integer
+              enum: [1]
+            layout:
+              type: string
+              enum: [classic, comparison, cards]
+            title:
+              type: string
+              maxLength: 250
+            introduction:
+              type: string
+              maxLength: 10000
+            groups:
+              type: array
+              maxItems: 10
+              items:
+                type: object
+                description: 'A group has id, title, description, selection (single or multiple), required, max_selections, default_option_ids, recommended_option_id, presentation (comparison, cards or list), features and options. Each option has id, title, description, item_ids and a feature-value map. A line may belong to only one option.'
         tags:
           description: 'Full sync array of hashed tag IDs. Omit to leave existing tags unchanged; send [] to detach all tags.'
           type: array

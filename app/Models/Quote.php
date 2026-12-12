@@ -170,6 +170,7 @@ class Quote extends BaseModel
         'custom_value3',
         'custom_value4',
         'line_items',
+        'proposal',
         'client_id',
         'footer',
         'custom_surcharge1',
@@ -604,6 +605,27 @@ class Quote extends BaseModel
         }
 
         return false;
+    }
+
+    public function getProposalAttribute(): ?array
+    {
+        return $this->backup?->rules['proposal'] ?? null;
+    }
+
+    public function setProposalAttribute(?array $configuration): void
+    {
+        $backup = $this->backup ?? new \App\DataMapper\QuoteBackup();
+        if ($configuration === null) {
+            unset($backup->rules['proposal']);
+        } else {
+            $backup->rules['proposal'] = $configuration;
+        }
+        $this->backup = $backup;
+    }
+
+    public function hasProposal(): bool
+    {
+        return $this->proposal !== null;
     }
 
     public function hasOptionSelection(): bool

@@ -1,3 +1,103 @@
+  /api/v1/quotes/proposal/preview:
+    post:
+      tags: [quotes]
+      summary: Preview a configured quote without persisting it
+      description: 'Accepts the quote draft, proposal configuration and optional selected_options line indexes. A saved quote id requires permission to view or edit that quote. Prices and totals are calculated on the server. This endpoint does not confirm choices, record a view, create a quote or start signing.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/QuoteRequest'
+                - type: object
+                  required: [proposal, line_items]
+                  properties:
+                    id:
+                      type: string
+                      description: Hashed ID of an existing quote, omitted for a new draft
+                    selected_options:
+                      type: array
+                      items:
+                        type: integer
+                      description: 'Optional line indexes. Omit to preview defaults; an explicit empty array preserves no selection.'
+      responses:
+        '200':
+          description: Server-rendered proposal HTML and calculated financial summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      html:
+                        type: string
+                      amount:
+                        type: number
+                      partial:
+                        type: number
+                      total:
+                        type: string
+                      deposit:
+                        type: string
+                      selected_options:
+                        type: array
+                        items:
+                          type: integer
+        '401':
+          description: Insufficient quote permissions
+        '422':
+          description: Invalid client, configuration or selection
+
+  /api/v1/quotes/proposal/pricing:
+    post:
+      tags: [quotes]
+      summary: Price proposal line items while authoring a draft
+      description: 'Accepts the same draft and permissions as proposal preview, including incomplete package assignments. Returns native calculated line prices with line discounts applied, before quote-wide discounts and surcharges. Prices use the entered tax basis: before tax for exclusive quotes and including tax for inclusive quotes. Package prices sum their assigned items; required work and independent additions are separate. Does not persist or confirm the quote.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/QuoteRequest'
+                - type: object
+                  required: [proposal, line_items]
+                  properties:
+                    id:
+                      type: string
+                      description: Hashed ID of an existing quote, omitted for a new draft
+      responses:
+        '200':
+          description: Component prices indexed by persistent quote_item_id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      includes_tax:
+                        type: boolean
+                      items:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            amount:
+                              type: number
+                            formatted:
+                              type: string
+                            unit_price:
+                              type: string
+        '401':
+          description: Insufficient quote permissions
+        '422':
+          description: Invalid client or draft financial fields
+
   /api/v1/quotes:
     get:
       tags:

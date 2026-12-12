@@ -42,6 +42,7 @@ class QuoteOptions extends Component
     {
         $this->quote_id = $quote_id;
         $this->quote_revision = app(QuoteOptionsService::class)->revision($this->quote);
+        $this->selected_options = app(\App\Services\Quote\QuoteProposal::class)->defaults($this->quote);
     }
 
     #[Computed]
@@ -58,7 +59,7 @@ class QuoteOptions extends Component
         abort_unless(
             in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT])
             && ! $quote->is_deleted && ! $quote->invoice_id && ! $quote->hasLapsedValidUntil()
-            && $quote->hasOptions() && ! $quote->hasOptionSelection(),
+            && ($quote->hasOptions() || $quote->hasProposal()) && ! $quote->hasOptionSelection(),
             409
         );
 
@@ -102,6 +103,7 @@ class QuoteOptions extends Component
 
         try {
             app(QuoteOptionsService::class)->validateSelection($this->quote, $this->selected_options);
+            app(\App\Services\Quote\QuoteProposal::class)->assertSelection($this->quote, $this->selected_options, complete: false);
         } catch (ValidationException $exception) {
             $this->selected_options = [];
             $this->setErrorBag($exception->errors());
@@ -110,6 +112,12 @@ class QuoteOptions extends Component
 
     public function render(): View
     {
+        if ($this->quote->hasProposal()) {
+            return render('components.livewire.quote-options', [
+                'quote' => $this->preview,
+                'proposal' => app(\App\Services\Quote\QuoteProposal::class)->presentation($this->quote, $this->selected_options),
+            ]);
+        }
         $service = app(QuoteOptionsService::class);
         $line_items = $service->displayItems($this->quote, $this->selected_options);
 
@@ -117,5 +125,14 @@ class QuoteOptions extends Component
             'quote' => $this->preview,
             'financials' => $service->financials($this->preview, $line_items),
         ]);
+    }
+
+    public function choosePackage(string $option_id): void
+    {
+        $proposals = app(\App\Services\Quote\QuoteProposal::class);
+        $candidate = $proposals->choose($this->quote, $this->selected_options, $option_id);
+        $proposals->assertSelection($this->quote, $candidate, complete: false);
+        $this->selected_options = $candidate;
+        $this->updatedSelectedOptions();
     }
 }

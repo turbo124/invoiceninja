@@ -158,6 +158,10 @@ class QuoteTransformer extends EntityTransformer
             'custom_surcharge_tax3' => (bool) $quote->custom_surcharge_tax3,
             'custom_surcharge_tax4' => (bool) $quote->custom_surcharge_tax4,
             'line_items' => $quote->line_items ?: (array) [],
+            'proposal' => $quote->proposal,
+            'proposal_offer' => $quote->hasProposal() && in_array($quote->status_id, [Quote::STATUS_APPROVED, Quote::STATUS_CONVERTED], true)
+                ? ['line_items' => $quote->backup?->option_selection['line_items'] ?? $quote->line_items, 'partial' => $quote->backup?->option_selection['partial'] ?? $quote->partial, 'selected_options' => $quote->backup?->option_selection['selected_options'] ?? []]
+                : null,
             'entity_type' => 'quote',
             'exchange_rate' => (float) $quote->exchange_rate,
             'paid_to_date' => (float) $quote->paid_to_date,

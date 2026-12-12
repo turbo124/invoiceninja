@@ -109,6 +109,11 @@ class QuoteOptions
     public function revision(Quote $quote, bool $for_polling = false): string
     {
         $scope = $quote->only(self::SCOPE_FIELDS);
+        if ($quote->hasProposal()) {
+            $scope['proposal'] = app(QuoteProposal::class)->revision($quote->proposal);
+            $scope['proposal_item_ids'] = array_map(fn ($item) => data_get($item, 'quote_item_id'), (array) $quote->line_items);
+            $scope['proposal_partial'] = $quote->partial;
+        }
 
         // Empty text is returned as an empty string by the API and stored as null on update.
         foreach (['terms', 'public_notes', 'footer', 'number', 'po_number', 'tax_name1', 'tax_name2', 'tax_name3'] as $field) {
@@ -222,6 +227,10 @@ class QuoteOptions
 
         $candidate = clone $quote;
         $candidate->fill($data);
+        if ($candidate->proposal !== $quote->proposal
+            && app(QuoteProposal::class)->revision($candidate->proposal) !== app(QuoteProposal::class)->revision($quote->proposal)) {
+            throw ValidationException::withMessages(['proposal' => ctrans('texts.quote_options_locked')]);
+        }
 
         // Use the existing line projection without comparing request metadata or calculated fields.
         $line_candidate = clone $quote;
@@ -252,12 +261,13 @@ class QuoteOptions
             abort_unless(
                 in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT])
                 && ! $quote->is_deleted && ! $quote->invoice_id && ! $quote->hasLapsedValidUntil()
-                && $quote->hasOptions() && ! $quote->hasOptionSelection() && ! $quote->sync?->dn_completed,
+                && ($quote->hasOptions() || $quote->hasProposal()) && ! $quote->hasOptionSelection() && ! $quote->sync?->dn_completed,
                 409
             );
 
             $this->assertRevision($quote, $revision);
             $selected_options = $this->validateSelection($quote, $selected_options);
+            app(QuoteProposal::class)->assertSelection($quote, $selected_options);
             $backup = $quote->backup ?? new QuoteBackup();
             $original_line_items = json_decode($quote->getRawOriginal('line_items'), true, 512, JSON_THROW_ON_ERROR);
             $original_partial = (float) $quote->partial;
@@ -273,6 +283,9 @@ class QuoteOptions
                 'confirmed_at' => now()->toIso8601String(),
                 'key' => Str::random(64),
             ];
+            if ($quote->hasProposal()) {
+                $backup->option_selection['proposal'] = $quote->proposal;
+            }
             $quote->backup = $backup;
             $backup->option_selection['revision'] = $this->revision($quote);
             $quote->backup = $backup;

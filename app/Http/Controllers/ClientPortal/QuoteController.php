@@ -92,7 +92,7 @@ class QuoteController extends Controller
             return $this->approve([$quote->id]);
         }
 
-        if ($quote->hasOptions() && in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT]) && ! $quote->invoice_id && ! $quote->is_deleted) {
+        if (($quote->hasOptions() || $quote->hasProposal()) && in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT]) && ! $quote->invoice_id && ! $quote->is_deleted) {
             return redirect()->route('client.quote.options', $quote->hashed_id);
         }
 
@@ -105,7 +105,7 @@ class QuoteController extends Controller
 
     public function options(ShowQuoteRequest $request, Quote $quote)
     {
-        if ($quote->hasOptionSelection() || ! $quote->hasOptions() || ! in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT]) || $quote->invoice_id || $quote->is_deleted) {
+        if ($quote->hasOptionSelection() || (! $quote->hasOptions() && ! $quote->hasProposal()) || ! in_array($quote->status_id, [Quote::STATUS_DRAFT, Quote::STATUS_SENT]) || $quote->invoice_id || $quote->is_deleted) {
             return redirect()->route('client.quote.show', $quote->hashed_id);
         }
 
@@ -164,7 +164,7 @@ class QuoteController extends Controller
                     409
                 );
             }
-            $option_quote = $quotes->first(fn ($quote) => $quote->hasOptions() && ! $quote->hasOptionSelection());
+            $option_quote = $quotes->first(fn ($quote) => ($quote->hasOptions() || $quote->hasProposal()) && ! $quote->hasOptionSelection());
             if ($option_quote) {
                 return redirect()->route('client.quote.options', $option_quote->hashed_id);
             }
@@ -412,13 +412,13 @@ class QuoteController extends Controller
         }
 
         $quotes->each(fn ($quote) => app(QuoteOptions::class)->assertConfirmed($quote));
-        if (! $process && ($option_quote = $quotes->first(fn ($quote) => $quote->hasOptions() && ! $quote->hasOptionSelection()))) {
+        if (! $process && ($option_quote = $quotes->first(fn ($quote) => ($quote->hasOptions() || $quote->hasProposal()) && ! $quote->hasOptionSelection()))) {
             return redirect()->route('client.quote.options', $option_quote->hashed_id);
         }
 
         if ($process) {
             foreach ($quotes as $index => $quote) {
-                abort_if($quote->hasOptions() && ! $quote->hasOptionSelection(), 409, ctrans('texts.quote_options_changed'));
+                abort_if(($quote->hasOptions() || $quote->hasProposal()) && ! $quote->hasOptionSelection(), 409, ctrans('texts.quote_options_changed'));
 
                 if ($quote->hasOptionSelection()) {
                     $quote = DB::transaction(function () use ($quote, $selection_key) {
