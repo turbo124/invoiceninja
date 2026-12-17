@@ -16,6 +16,7 @@ use App\Http\Requests\Request;
 use App\Http\ValidationRules\Credit\UniqueCreditNumberRule;
 use App\Http\ValidationRules\Credit\ValidInvoiceCreditRule;
 use App\Models\Credit;
+use App\Models\Invoice;
 use App\Utils\Traits\CleanLineItems;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Validation\Rule;
@@ -88,7 +89,7 @@ class StoreCreditRequest extends Request
         $rules = $this->globalRules($rules);
 
         if ($this->invoice_id) {
-            $rules['invoice_id'] = new ValidInvoiceCreditRule();
+            $rules['invoice_id'] = ['bail', Rule::exists('invoices', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->client_id)->where('is_deleted', 0)->whereIn('status_id', [Invoice::STATUS_PARTIAL, Invoice::STATUS_PAID]), new ValidInvoiceCreditRule()];
         }
 
         return $rules;
