@@ -151,26 +151,44 @@ class CheckCompanyData implements ShouldQueue
     private function checkPaidToDates()
     {
         $wrong_paid_to_dates = 0;
-        $credit_total_applied = 0;
+        $payments = $this->company->payments()
+            ->where('payments.is_deleted', false)
+            ->whereIn('payments.status_id', [
+                Payment::STATUS_COMPLETED,
+                Payment::STATUS_PENDING,
+                Payment::STATUS_PARTIALLY_REFUNDED,
+                Payment::STATUS_REFUNDED,
+            ]);
 
-        $this->company->clients->where('is_deleted', 0)->each(function ($client) use ($wrong_paid_to_dates, $credit_total_applied) {
-            $total_invoice_payments = 0;
+        // Count each receipt once, including unapplied cash, regardless of its number of allocations.
+        $cash_totals = (clone $payments)
+            ->selectRaw('payments.client_id, SUM(payments.amount - payments.refunded) AS total')
+            ->groupBy('payments.client_id')
+            ->pluck('total', 'client_id');
 
-            foreach ($client->invoices->where('is_deleted', false)->where('status_id', '>', 1) as $invoice) {
-                $total_amount = $invoice->payments->where('is_deleted', false)->whereIn('status_id', [Payment::STATUS_COMPLETED, Payment::STATUS_PENDING, Payment::STATUS_PARTIALLY_REFUNDED, Payment::STATUS_REFUNDED])->sum('pivot.amount');
-                $total_refund = $invoice->payments->where('is_deleted', false)->whereIn('status_id', [Payment::STATUS_COMPLETED, Payment::STATUS_PENDING, Payment::STATUS_PARTIALLY_REFUNDED, Payment::STATUS_REFUNDED])->sum('pivot.refunded');
+        // Negative credit settlements already contribute through the signed payment amount.
+        $credit_totals = (clone $payments)
+            ->join('paymentables', 'payments.id', '=', 'paymentables.payment_id')
+            ->where('paymentables.paymentable_type', Credit::class)
+            ->whereNull('paymentables.deleted_at')
+            ->where('paymentables.amount', '>', 0)
+            ->selectRaw('payments.client_id, SUM(paymentables.amount - paymentables.refunded) AS total')
+            ->groupBy('payments.client_id')
+            ->pluck('total', 'client_id');
 
-                $total_invoice_payments += ($total_amount - $total_refund);
-            }
+        foreach ($this->company->clients->where('is_deleted', false) as $client) {
+            $expected = BcMath::add(
+                $cash_totals->get($client->id, 0),
+                $credit_totals->get($client->id, 0),
+                6
+            );
 
-            if (round($total_invoice_payments, 2) != round($client->paid_to_date, 2)) {
+            if (! BcMath::equal($expected, $client->paid_to_date, 6)) {
                 $wrong_paid_to_dates++;
-
-                $this->company_data[] = $client->present()->name() . 'id = # ' . $client->id . " - Paid to date does not match Client Paid To Date = {$client->paid_to_date} - Invoice Payments = {$total_invoice_payments}";
-
+                $this->company_data[] = $client->present()->name() . " - Client {$client->id} - Paid to date = {$client->paid_to_date} - Expected = {$expected}";
                 $this->is_valid = false;
             }
-        });
+        }
 
         $this->company_data[] = "{$wrong_paid_to_dates} clients with incorrect paid to dates";
     }
