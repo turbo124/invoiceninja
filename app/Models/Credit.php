@@ -373,6 +373,11 @@ class Credit extends BaseModel
         return $this->morphToMany(Payment::class, 'paymentable');
     }
 
+    public function paymentables(): \Illuminate\Database\Eloquent\Relations\MorphMany
+    {
+        return $this->morphMany(Paymentable::class, 'paymentable');
+    }
+
     /**
      * @return \Illuminate\Database\Eloquent\Relations\MorphMany
      */
@@ -482,5 +487,15 @@ class Credit extends BaseModel
                 // code...
                 break;
         }
+    }
+
+    /**
+     * Helper to determine whether a credit can be deleted, based on any linked entities.
+     *
+     * @return boolean
+     */
+    public function isDeletable(): bool
+    {
+        return ! $this->paymentables()->withTrashed()->exists();
     }
 }

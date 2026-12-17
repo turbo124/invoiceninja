@@ -38,7 +38,7 @@ class ApplyPaymentAmount extends AbstractService
         }
 
         /*Don't double pay*/
-        if ($this->invoice->status_id == Invoice::STATUS_PAID) {
+        if (in_array($this->invoice->status_id, [Invoice::STATUS_PAID, Invoice::STATUS_REVERSED])) {
             return $this->invoice;
         }
 

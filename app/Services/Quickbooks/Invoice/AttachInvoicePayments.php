@@ -27,6 +27,10 @@ class AttachInvoicePayments
      */
     public function attach(Invoice $invoice, array $payment_ids): void
     {
+        if ($invoice->status_id == Invoice::STATUS_REVERSED) {
+            return;
+        }
+
         $payment_transformer = new PaymentTransformer($this->service->company);
 
         foreach ($payment_ids as $payment_id) {

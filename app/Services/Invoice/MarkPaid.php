@@ -36,7 +36,7 @@ class MarkPaid extends AbstractService
     public function run()
     {
         /*Don't double pay*/
-        if ($this->invoice->status_id == Invoice::STATUS_PAID) {
+        if (in_array($this->invoice->status_id, [Invoice::STATUS_PAID, Invoice::STATUS_REVERSED])) {
             return $this->invoice;
         }
 
@@ -51,7 +51,7 @@ class MarkPaid extends AbstractService
 
             $this->invoice = Invoice::withTrashed()->where('id', $this->invoice->id)->lockForUpdate()->first();
 
-            if ($this->invoice->status_id == Invoice::STATUS_PAID) {
+            if (in_array($this->invoice->status_id, [Invoice::STATUS_PAID, Invoice::STATUS_REVERSED])) {
                 $already_paid = true;
                 return;
             }

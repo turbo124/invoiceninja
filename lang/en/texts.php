@@ -6702,7 +6702,8 @@ $lang = array(
     'portal_link_otp_after_days' => 'Days after an email is sent that links to the client portal that requires OTP verification',
     'portal_link_otp_after_days_help' => 'Specifies the number of days after an email is sent that links to the client portal that requires OTP verification. This is useful to prevent unauthorized users from accessing the client portal.',
     'delete_vendor_location_confirmation' => 'This will remove the location from the vendor\'s record.',
-
+    'invoice_cannot_be_reversed' => 'This invoice cannot be reversed.',
+    'locked_credit' => 'The invoice associated with this credit cannot be changed.',
     );
 
 return $lang;

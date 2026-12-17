@@ -61,7 +61,13 @@ class ValidCreditsRules implements Rule
             return false;
         }
 
-        $cred_collection = Credit::withTrashed()->whereIn('id', array_column($this->input['credits'], 'credit_id'))->get();
+        $cred_collection = Credit::query()
+                                    ->whereIn('id', array_column($this->input['credits'], 'credit_id'))
+                                    ->where(function ($query) {
+                                        $query->where('due_date', '>=', now()->format('Y-m-d'))
+                                            ->orWhereNull('due_date');
+                                    })
+                                    ->get();
 
         foreach ($this->input['credits'] as $credit) {
             $unique_array[] = $credit['credit_id'];
@@ -78,12 +84,9 @@ class ValidCreditsRules implements Rule
                 return false;
             }
 
-            if ($cred->status_id == Credit::STATUS_DRAFT) {
-                $cred->service()->markSent()->save();
-                $cred = $cred->fresh();
-            }
+            $balance = $cred->status_id == Credit::STATUS_DRAFT ? $cred->amount : $cred->balance;
 
-            if ($cred->balance < $credit['amount']) {
+            if ($balance < $credit['amount']) {
                 $this->error_msg = ctrans('texts.insufficient_credit_balance');
                 return false;
             }

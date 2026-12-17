@@ -29,6 +29,7 @@ class CloneCreditFactory
         $clone_credit->line_items = $credit->line_items;
 
 
+        $clone_credit->invoice_id = null;
         $clone_credit->sync = null;
         $clone_credit->backup = null; // @phpstan-ignore-line
         return $clone_credit;

@@ -90,6 +90,18 @@ class UpdateCreditRequest extends Request
 
         $rules['e_invoice'] = ['sometimes', 'nullable', new ValidCreditScheme()];
 
+        if (is_null($this->credit->invoice_id)) {
+            $rules['invoice_id'] = ['prohibited'];
+        } else {
+            $rules['invoice_id'] = [
+                'bail',
+                'sometimes',
+                'required',
+                'integer',
+                Rule::in([$this->credit->invoice_id]),
+            ];
+        }
+
         return $this->globalRules($rules);
     }
 
@@ -139,4 +151,15 @@ class UpdateCreditRequest extends Request
 
         $this->replace($input);
     }
+
+
+    public function messages(): array
+    {
+        return [
+            'invoice_id.in' => ctrans('texts.locked_credit'),
+            'invoice_id.required' => ctrans('texts.locked_credit'),
+            'invoice_id.integer' => ctrans('texts.locked_credit'),
+        ];
+    }
+
 }

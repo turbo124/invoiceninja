@@ -119,10 +119,12 @@ class UpdateInvoiceRequest extends Request
             }
 
 
-            if (request()->input('paid') == 'true') {
+            if ($this->route('invoice')->status_id == Invoice::STATUS_REVERSED) {
+                $validator->errors()->add('status_id', ctrans('texts.locked_invoice'));
+            } elseif (request()->input('paid') == 'true') {
             } elseif ($this->invoice->company->verifactuEnabled() && $this->invoice->status_id !== \App\Models\Invoice::STATUS_DRAFT) {
                 $validator->errors()->add('status_id', ctrans('texts.locked_invoice'));
-            } elseif (in_array($this->invoice->status_id, [\App\Models\Invoice::STATUS_CANCELLED, \App\Models\Invoice::STATUS_REVERSED])) {
+            } elseif ($this->invoice->status_id == Invoice::STATUS_CANCELLED) {
                 $validator->errors()->add('status_id', ctrans('texts.locked_invoice'));
             }
 
@@ -136,7 +138,7 @@ class UpdateInvoiceRequest extends Request
         $input = $this->all();
         unset($input['lock_key']);
 
-        if ($this->input('paid') == 'true') {
+        if ($this->input('paid') == 'true' && $this->route('invoice')->status_id != Invoice::STATUS_REVERSED) {
             /** @var \App\Models\User $user */
             $user = auth()->user();
             $company = $user->company();

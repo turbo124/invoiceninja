@@ -86,6 +86,10 @@ class RefundPaymentRequest extends Request
     {
         $input = $this->all();
         /** @var \App\Models\Payment */
-        return Payment::withTrashed()->where('id', $input['id'])->where('company_id', auth()->user()->company()->id)->first();
+        return Payment::withTrashed()
+                        ->where('id', $input['id'])
+                        ->where('company_id', auth()->user()->company()->id)
+                        ->where('is_deleted', false)
+                        ->first();
     }
 }

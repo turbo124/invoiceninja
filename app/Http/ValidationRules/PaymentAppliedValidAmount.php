@@ -94,7 +94,12 @@ class PaymentAppliedValidAmount implements Rule
 
                 $inv = $inv_collection->firstWhere('id', $invoice['invoice_id']);
 
-                if ($inv->status_id == Invoice::STATUS_DRAFT && $inv->amount >= $invoice['amount']) {
+                if (! $inv || ! $inv->isPayable()) {
+                    $this->message = ctrans('texts.invoice_not_found');
+
+                    return false;
+                }
+                else if ($inv->status_id == Invoice::STATUS_DRAFT && $inv->amount >= $invoice['amount']) {
 
                 } elseif ($inv->balance < $invoice['amount']) {
                     $this->message = 'Amount cannot be greater than invoice balance';

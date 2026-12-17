@@ -80,7 +80,7 @@ class BulkInvoiceRequest extends Request
                         $validator->errors()->add('action', 'This invoice cannot be reversed');
                     } elseif ($action == 'restore' && ! $this->invoiceRestorable($invoice)) {
                         $validator->errors()->add('action', 'This invoice cannot be restored');
-                    } elseif ($action == 'mark_paid' && ! $this->invoicePayable($invoice)) {
+                    } elseif ( in_array($action, ['auto_bill','mark_paid']) && ! $this->invoicePayable($invoice)) {
                         $validator->errors()->add('action', 'This invoice cannot be marked as paid');
                     }
                 });

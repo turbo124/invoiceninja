@@ -17,6 +17,7 @@ use App\Http\ValidationRules\Credit\CreditsSumRule;
 use App\Http\ValidationRules\Credit\ValidCreditsRules;
 use App\Http\ValidationRules\PaymentAppliedValidAmount;
 use App\Models\Payment;
+use App\Models\Invoice;
 use App\Utils\Traits\ChecksEntityStatus;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Validation\Rule;
@@ -53,10 +54,10 @@ class UpdatePaymentRequest extends Request
             'number' => ['sometimes', 'bail', Rule::unique('payments')->where('company_id', $user->company()->id)->ignore($this->payment->id)],
             'date' => ['sometimes', 'bail', 'nullable', 'date'],
             'invoices' => ['sometimes', 'bail', 'nullable', 'array', new PaymentAppliedValidAmount($this->all())],
-            'invoices.*.invoice_id' => ['sometimes','distinct',Rule::exists('invoices', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)],
+            'invoices.*.invoice_id' => ['required_with:invoices.*.amount','distinct',Rule::exists('invoices', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)->where('is_deleted', 0)->whereNot('status_id', Invoice::STATUS_REVERSED)],
             'invoices.*.amount' => ['sometimes','numeric','min:0'],
             'credits' => ['sometimes', 'bail', 'nullable', 'array'],
-            'credits.*.credit_id' => ['sometimes','bail','distinct', new ValidCreditsRules($this->all()), Rule::exists('credits', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)->where('is_deleted', 0)],
+            'credits.*.credit_id' => ['required_with:credits.*.amount','bail','distinct', new ValidCreditsRules($this->all()), Rule::exists('credits', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->payment->client_id)->where('is_deleted', 0)],
             'credits.*.amount' => ['required', 'bail', 'numeric', 'gt:0', new CreditsSumRule($this->all())],
         ];
 

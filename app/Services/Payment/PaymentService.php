@@ -12,16 +12,17 @@
 
 namespace App\Services\Payment;
 
+use App\Factory\PaymentFactory;
 use App\Models\Invoice;
 use App\Models\Payment;
-use App\Models\PaymentHash;
 use App\Models\Paymentable;
-use App\Factory\PaymentFactory;
-use App\Utils\Traits\MakesHash;
+use App\Models\PaymentHash;
+use App\Models\Subscription;
 use App\Services\EDocument\Standards\France\FrancePaymentApplicationRecorder;
 use App\Services\Payment\DeletePaymentV2;
-use App\Models\Subscription;
 use App\Services\Subscription\SubscriptionService;
+use App\Utils\Traits\MakesHash;
+use Illuminate\Validation\ValidationException;
 
 class PaymentService
 {
@@ -109,6 +110,14 @@ class PaymentService
 
     public function refundPayment(array $data): ?Payment
     {
+        if ($this->payment->is_deleted) {
+            throw ValidationException::withMessages([
+                'id' => ctrans(
+                    'texts.unable_to_retrieve_payment'
+                ),
+            ]);
+        }
+ 
         return ((new RefundPayment($this->payment, $data)))->run();
     }
 

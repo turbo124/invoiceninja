@@ -419,7 +419,7 @@ class BaseRepository
                 $model->design_id = $this->decodePrimaryKey($client->getSetting('credit_design_id'));
             }
 
-            if (array_key_exists('invoice_id', $data) && $data['invoice_id']) {
+            if ($this->new_model && !empty($data['invoice_id'])) {
                 $model->invoice_id = $data['invoice_id'];
             }
 

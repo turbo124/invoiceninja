@@ -42,7 +42,7 @@ class CreditFactory extends Factory
             'is_deleted' => false,
             'po_number' => $this->faker->text(10),
             'date' => $this->faker->date(),
-            'due_date' => $this->faker->date(),
+            'due_date' => null,
             'line_items' => InvoiceItemFactory::generateCredit(5),
             'terms' => $this->faker->text(500),
         ];

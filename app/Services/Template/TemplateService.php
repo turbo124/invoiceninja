@@ -1133,11 +1133,22 @@ class TemplateService
                         'user' => $this->userInfo($credit->user),
                         'assigned_user' => $credit->assigned_user ? $this->userInfo($credit->assigned_user) : [],
                         'tags' => $credit->tags->pluck('name')->values()->all(),
+                        'invoice' => $this->harvestInvoice($credit)
+
                     ];
 
                 });
 
         return $credits->toArray();
+
+    }
+
+    private function harvestInvoice($credit): array
+    {
+
+        $number = data_get($credit, 'e_invoice.CreditNote.BillingReference.0.InvoiceDocumentReference.ID') ?: $credit->invoice->number ?? null;
+
+        return $number ? ['number' => $number] : [];
 
     }
 

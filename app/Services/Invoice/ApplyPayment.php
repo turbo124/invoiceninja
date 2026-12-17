@@ -28,6 +28,9 @@ class ApplyPayment extends AbstractService
     public function run()
     {
         $this->invoice = $this->invoice->fresh('client');
+        if ($this->invoice->status_id == Invoice::STATUS_REVERSED) {
+            return $this->invoice;
+        }
 
         $amount_paid = 0;
 

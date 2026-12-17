@@ -13,6 +13,7 @@
 namespace App\Http\ValidationRules\Credit;
 
 use App\Models\Invoice;
+use App\Utils\BcMath;
 use Illuminate\Contracts\Validation\Rule;
 
 /**
@@ -47,23 +48,30 @@ class ValidInvoiceCreditRule implements Rule
      */
     private function checkIfCreditInvoiceValid($value): bool
     {
-        $invoice = Invoice::withTrashed()->where('id', $value)->company()->first();
+        
+    $invoice = Invoice::withTrashed()
+            ->company()
+            ->where('id',$value)
+            ->where('is_deleted', false)
+            ->whereIn('status_id', [
+                Invoice::STATUS_PARTIAL,
+                Invoice::STATUS_PAID,
+            ])
+            ->first();
 
         if (!$invoice) {
-
-            $this->error_message = 'Invoice not found.';
-
-            return false;
-
-        } elseif ($invoice->balance >= $invoice->amount) {
-            $this->error_message = 'Cannot reverse an invoice with no payment applied.';
+            $this->error_message = ctrans(
+                'texts.invoice_cannot_be_reversed'
+            );
 
             return false;
-        } elseif ($invoice->status_id == Invoice::STATUS_REVERSED) {
-            $this->error_message = 'Cannot reverse an invoice that has already been reversed.';
-            return false;
-        } elseif ($invoice->is_deleted) {
-            $this->error_message = 'Cannot reverse an invoice that has already been deleted.';
+        }
+
+        if (!BcMath::greaterThan($invoice->paid_to_date, 0)) {
+            $this->error_message = ctrans(
+                'texts.invoice_cannot_be_reversed'
+            );
+
             return false;
         }
 

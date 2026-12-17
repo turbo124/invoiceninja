@@ -259,7 +259,11 @@ class PaymentRepository extends BaseRepository
         if (array_key_exists('invoices', $data) && is_array($data['invoices']) && count($data['invoices']) > 0) {
             $invoice_totals = array_sum(array_column($data['invoices'], 'amount'));
 
-            $invoices = Invoice::withTrashed()->whereIn('id', array_column($data['invoices'], 'invoice_id'))->get();
+            $invoices = Invoice::withTrashed()
+                                ->whereIn('id', array_column($data['invoices'], 'invoice_id'))
+                                ->where('is_deleted', false)
+                                ->whereNot('status_id', Invoice::STATUS_REVERSED)
+                                ->get();
 
             //todo optimize this into a single query
             foreach ($data['invoices'] as $paid_invoice) {

@@ -62,6 +62,10 @@ class AutoBillInvoice extends AbstractService
 
     public function run()
     {
+        if ($this->invoice->status_id == Invoice::STATUS_REVERSED) {
+            return $this->invoice;
+        }
+
         MultiDB::setDb($this->db);
 
         /* An in-person card payment is settled first, and while one is still being taken nothing else is charged */
@@ -357,6 +361,10 @@ class AutoBillInvoice extends AbstractService
      */
     public function applyUnappliedPayment(): self
     {
+        if ($this->invoice->status_id == Invoice::STATUS_REVERSED) {
+            return $this;
+        }
+
         $unapplied_payments = Payment::query()
                                   ->where('client_id', $this->client->id)
                                   ->where('status_id', Payment::STATUS_COMPLETED)
@@ -443,9 +451,17 @@ class AutoBillInvoice extends AbstractService
      */
     public function applyCreditPayment(): self
     {
+        if ($this->invoice->status_id == Invoice::STATUS_REVERSED) {
+            return $this;
+        }
+
         $available_credits = Credit::query()->where('client_id', $this->client->id)
                                   ->where('is_deleted', false)
                                   ->where('balance', '>', 0)
+                                  ->where(function ($query) {
+                                        $query->where('due_date', '>=', now()->format('Y-m-d'))
+                                            ->orWhereNull('due_date');
+                                    })
                                   ->orderBy('created_at')
                                   ->get();
 
