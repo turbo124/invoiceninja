@@ -313,7 +313,7 @@ class ChartEntityTotalsTest extends TestCase
             ->assertExactJson(['data' => ['1' => ['amount' => '20.00', 'count' => 1]]]);
     }
 
-    public function testDeletingAReversalCreditRefundsTheInvoicePayment(): void
+    public function testDeletingAnUnlinkedCreditDoesNotRefundAnInvoicePayment(): void
     {
         $client = Client::factory()->create([
             'company_id' => $this->metricCompany->id,
@@ -332,8 +332,8 @@ class ChartEntityTotalsTest extends TestCase
             'X-API-TOKEN' => $this->metricToken,
         ])->postJson('/api/v1/credits', [
             'client_id' => $client->hashed_id,
-            'invoice_id' => $invoice->hashed_id,
-            'line_items' => [['product_key' => 'reversal', 'cost' => 100, 'quantity' => 1]],
+            'invoice_id' => '',
+            'line_items' => [['product_key' => 'credit', 'cost' => 100, 'quantity' => 1]],
         ])->assertStatus(200)->json('data.id');
 
         $this->postEntityTotals('payments', $this->metricToken)
@@ -346,7 +346,10 @@ class ChartEntityTotalsTest extends TestCase
         ])->postJson('/api/v1/credits/bulk', ['action' => 'delete', 'ids' => [$credit]])
             ->assertStatus(200);
 
-        $this->assertEquals(100, Payment::where('company_id', $this->metricCompany->id)->first()->refunded);
+        $payment = Payment::where('company_id', $this->metricCompany->id)->sole();
+        $this->assertEquals(0, $payment->refunded);
+        $this->assertEquals(100, $payment->applied);
+        $this->assertEquals(Invoice::STATUS_PAID, $invoice->fresh()->status_id);
 
         $this->postEntityTotals('payments', $this->metricToken)
             ->assertStatus(200)

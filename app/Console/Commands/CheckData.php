@@ -639,10 +639,8 @@ class CheckData extends Command
         foreach ($clients_to_check as $_client) {
             $client = Client::withTrashed()->find($_client->client_id);
 
-            $credits_from_reversal = Credit::withTrashed()->where('client_id', $client->id)->where('is_deleted', 0)->whereNotNull('invoice_id')->sum('amount');
-
             $credits_used_for_payments = $this->clientCreditPaymentables($client);
-            $total_paid_to_date = $_client->payments_applied + $credits_used_for_payments[0]->credit_payment - $credits_from_reversal;
+            $total_paid_to_date = $_client->payments_applied + $credits_used_for_payments[0]->credit_payment;
 
             //2025-03-06 - new method
             // $credits_used_for_payments = $this->clientCreditPaymentablesNew($client);

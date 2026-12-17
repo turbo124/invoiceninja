@@ -13,10 +13,7 @@
 namespace App\Http\Requests\Credit;
 
 use App\Http\Requests\Request;
-use App\Http\ValidationRules\Credit\UniqueCreditNumberRule;
-use App\Http\ValidationRules\Credit\ValidInvoiceCreditRule;
 use App\Models\Credit;
-use App\Models\Invoice;
 use App\Utils\Traits\CleanLineItems;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Validation\Rule;
@@ -86,13 +83,9 @@ class StoreCreditRequest extends Request
 
         $rules['location_id'] = ['nullable', 'sometimes','bail',Rule::exists('locations', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->client_id)];
 
-        $rules = $this->globalRules($rules);
+        $rules['invoice_id'] = ['prohibited'];
 
-        if ($this->invoice_id) {
-            $rules['invoice_id'] = ['bail', Rule::exists('invoices', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->client_id)->where('is_deleted', 0)->whereIn('status_id', [Invoice::STATUS_PARTIAL, Invoice::STATUS_PAID]), new ValidInvoiceCreditRule()];
-        }
-
-        return $rules;
+        return $this->globalRules($rules);
     }
 
     public function prepareForValidation()

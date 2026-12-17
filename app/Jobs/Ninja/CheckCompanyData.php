@@ -17,6 +17,7 @@ use App\Models\CompanyLedger;
 use App\Models\Credit;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Utils\BcMath;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -121,26 +122,28 @@ class CheckCompanyData implements ShouldQueue
     private function checkInvoicePayments()
     {
         $wrong_balances = 0;
-        $wrong_paid_to_dates = 0;
+        $invoice_statuses = [Invoice::STATUS_SENT, Invoice::STATUS_PARTIAL, Invoice::STATUS_PAID];
+        $payment_statuses = [Payment::STATUS_COMPLETED, Payment::STATUS_PENDING, Payment::STATUS_PARTIALLY_REFUNDED, Payment::STATUS_REFUNDED];
 
-        $this->company->clients->where('is_deleted', 0)->each(function ($client) use ($wrong_balances) {
-            $client->invoices->where('is_deleted', false)->whereIn('status_id', '!=', Invoice::STATUS_DRAFT)->each(function ($invoice) use ($wrong_balances, $client) {
-                $total_amount = $invoice->payments->whereIn('status_id', [Payment::STATUS_COMPLETED, Payment::STATUS_PENDING, Payment::STATUS_PARTIALLY_REFUNDED])->sum('pivot.amount');
-                $total_refund = $invoice->payments->whereIn('status_id', [Payment::STATUS_COMPLETED, Payment::STATUS_PENDING, Payment::STATUS_PARTIALLY_REFUNDED])->sum('pivot.refunded');
-                $total_credit = $invoice->credits->sum('amount');
+        foreach ($this->company->clients->where('is_deleted', false) as $client) {
+            $has_mismatch = false;
+            foreach ($client->invoices->where('is_deleted', false)->whereIn('status_id', $invoice_statuses) as $invoice) {
+                // The invoice allocation already includes any credit used in the payment.
+                $payments = $invoice->payments->where('is_deleted', false)->whereNull('pivot.deleted_at')->whereIn('status_id', $payment_statuses);
+                $total_paid = BcMath::sub($payments->sum('pivot.amount'), $payments->sum('pivot.refunded'));
+                $calculated_paid_amount = BcMath::sub($invoice->amount, $invoice->balance);
 
-                $total_paid = $total_amount - $total_refund;
-                $calculated_paid_amount = $invoice->amount - $invoice->balance - $total_credit;
-
-                if ((string) $total_paid != (string) ($invoice->amount - $invoice->balance - $total_credit)) {
-                    $wrong_balances++;
-
-                    $this->company_data[] = $client->present()->name() . ' - ' . $client->id . " - Total Amount = {$total_amount} != Calculated Total = {$calculated_paid_amount} - Total Refund = {$total_refund} Total credit = {$total_credit}";
-
+                if (! BcMath::equal($total_paid, $calculated_paid_amount)) {
+                    $has_mismatch = true;
+                    $this->company_data[] = $client->present()->name() . " - Client {$client->id} - Invoice {$invoice->id} - Net payments = {$total_paid} != Calculated total = {$calculated_paid_amount}";
                     $this->is_valid = false;
                 }
-            });
-        });
+            }
+
+            if ($has_mismatch) {
+                $wrong_balances++;
+            }
+        }
 
         $this->company_data[] = "{$wrong_balances} clients with incorrect invoice balances";
     }

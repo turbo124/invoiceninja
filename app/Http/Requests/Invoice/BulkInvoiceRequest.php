@@ -76,8 +76,6 @@ class BulkInvoiceRequest extends Request
                         $validator->errors()->add('action', 'This invoice cannot be deleted');
                     } elseif ($action == 'cancel' && ! $this->invoiceCancellable($invoice)) {
                         $validator->errors()->add('action', 'This invoice cannot be cancelled');
-                    } elseif ($action == 'reverse' && ! $this->invoiceReversable($invoice)) {
-                        $validator->errors()->add('action', 'This invoice cannot be reversed');
                     } elseif ($action == 'restore' && ! $this->invoiceRestorable($invoice)) {
                         $validator->errors()->add('action', 'This invoice cannot be restored');
                     } elseif ( in_array($action, ['auto_bill','mark_paid']) && ! $this->invoicePayable($invoice)) {

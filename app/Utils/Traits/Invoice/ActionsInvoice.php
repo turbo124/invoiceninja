@@ -85,21 +85,4 @@ trait ActionsInvoice
         return false;
     }
 
-    public function invoiceReversable($invoice): bool
-    {
-        if ($invoice->company->verifactuEnabled()) {
-            return false;
-        }
-
-        if (($invoice->status_id == Invoice::STATUS_SENT
-             || $invoice->status_id == Invoice::STATUS_PARTIAL
-             || $invoice->status_id == Invoice::STATUS_CANCELLED
-             || $invoice->status_id == Invoice::STATUS_PAID)
-            && $invoice->is_deleted == false
-            && $invoice->deleted_at == null) {
-            return true;
-        }
-
-        return false;
-    }
 }

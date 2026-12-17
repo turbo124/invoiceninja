@@ -219,13 +219,6 @@ class InvoiceService
         return $send_email->run();
     }
 
-    public function handleReversal()
-    {
-        $this->invoice = (new HandleReversal($this->invoice))->run();
-
-        return $this;
-    }
-
     public function handleCancellation(?string $reason = null)
     {
         $this->invoice = (new HandleCancellation($this->invoice, $reason))->run();

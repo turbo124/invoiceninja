@@ -89,18 +89,7 @@ class UpdateCreditRequest extends Request
         $rules['location_id'] = ['nullable', 'sometimes','bail', Rule::exists('locations', 'id')->where('company_id', $user->company()->id)->where('client_id', $this->credit->client_id)];
 
         $rules['e_invoice'] = ['sometimes', 'nullable', new ValidCreditScheme()];
-
-        if (is_null($this->credit->invoice_id)) {
-            $rules['invoice_id'] = ['prohibited'];
-        } else {
-            $rules['invoice_id'] = [
-                'bail',
-                'sometimes',
-                'required',
-                'integer',
-                Rule::in([$this->credit->invoice_id]),
-            ];
-        }
+        $rules['invoice_id'] = ['prohibited'];
 
         return $this->globalRules($rules);
     }
@@ -152,13 +141,10 @@ class UpdateCreditRequest extends Request
         $this->replace($input);
     }
 
-
     public function messages(): array
     {
         return [
-            'invoice_id.in' => ctrans('texts.locked_credit'),
-            'invoice_id.required' => ctrans('texts.locked_credit'),
-            'invoice_id.integer' => ctrans('texts.locked_credit'),
+            'invoice_id.prohibited' => ctrans('texts.locked_credit'),
         ];
     }
 

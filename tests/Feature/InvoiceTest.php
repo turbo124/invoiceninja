@@ -440,21 +440,21 @@ class InvoiceTest extends TestCase
         $this->assertCount(10, $arr['data']);
     }
 
-    public function testInvoiceGetPaidReversedInvoice()
+    public function testInvoiceFilterIncludesExistingReversedInvoices()
     {
-        $this->invoice->service()->handleReversal()->save();
-
-        $this->assertEquals(6, $this->invoice->fresh()->status_id);
+        $this->invoice->status_id = Invoice::STATUS_REVERSED;
+        $this->invoice->saveQuietly();
 
         $response = $this->withHeaders([
             'X-API-SECRET' => config('ninja.api_secret'),
             'X-API-TOKEN' => $this->token,
-        ])->get('/api/v1/invoices?status_id=6', )
+        ])->get('/api/v1/invoices?status_id=' . Invoice::STATUS_REVERSED)
         ->assertStatus(200);
 
         $arr = $response->json();
 
         $this->assertCount(1, $arr['data']);
+        $this->assertSame($this->invoice->hashed_id, $arr['data'][0]['id']);
     }
 
     public function testInvoiceGetPaidInvoices()

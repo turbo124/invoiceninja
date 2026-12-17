@@ -51,7 +51,7 @@ class ReversedInvoicePaymentTest extends TestCase
     #[TestWith([200], 'reversed with zero balance')]
     public function testReversedInvoiceCannotBeEditedOrMarkedPaid(int $paid): void
     {
-        $this->reverse($paid);
+        $this->existingReversedInvoice($paid);
         $before = $this->state();
         $path = "/api/v1/invoices/{$this->invoiceId}";
         $this->patchJson($path, ['private_notes' => 'Changed'])->assertUnprocessable()->assertJsonValidationErrors('status_id');
@@ -79,14 +79,31 @@ class ReversedInvoicePaymentTest extends TestCase
         $this->assertEquals($before, $this->state());
     }
 
-    public function testReversalCreditRejectsRelinkingWithALocalizedMessage(): void
+    #[TestWith([0], 'unpaid')]
+    #[TestWith([100], 'partially paid')]
+    #[TestWith([200], 'paid')]
+    public function testCreditCreationCannotReverseAnInvoice(int $paid): void
     {
-        $invoice = $this->reverse(100);
-        $otherId = $this->document('invoices?mark_sent=true', 100);
-        $credit = Credit::where('invoice_id', $invoice->id)->firstOrFail();
+        if ($paid > 0) {
+            $this->cash($paid, $this->invoiceId);
+        }
+
         $before = $this->state();
-        $response = $this->patchJson("/api/v1/credits/{$credit->hashed_id}", [
-            'client_id' => $this->clientId, 'invoice_id' => $otherId,
+        $this->postJson('/api/v1/credits?mark_sent=true', [
+            'client_id' => $this->clientId,
+            'invoice_id' => $this->invoiceId,
+            'line_items' => [['quantity' => 1, 'cost' => 200]],
+        ])->assertUnprocessable()->assertJsonValidationErrors('invoice_id');
+
+        $this->assertEquals($before, $this->state());
+    }
+
+    public function testCreditPatchRejectsAnInvoiceLinkWithALocalizedMessage(): void
+    {
+        $id = $this->document('credits', 50);
+        $before = $this->state();
+        $response = $this->patchJson("/api/v1/credits/{$id}", [
+            'client_id' => $this->clientId, 'invoice_id' => $this->invoiceId,
         ])->assertUnprocessable()->assertJsonValidationErrors('invoice_id');
         $this->assertNotSame('texts.locked_credit', $response->json('errors.invoice_id.0'));
         $this->assertSame(ctrans('texts.locked_credit'), $response->json('errors.invoice_id.0'));
@@ -97,7 +114,7 @@ class ReversedInvoicePaymentTest extends TestCase
     #[TestWith(['auto_bill'])]
     public function testReversedInvoiceRejectsSingleAndBulkPaymentActions(string $action): void
     {
-        $this->reverse(200);
+        $this->existingReversedInvoice(200);
         $otherId = $this->document('invoices?mark_sent=true', 50);
         $before = $this->state();
         $this->getJson("/api/v1/invoices/{$this->invoiceId}/{$action}")
@@ -114,7 +131,7 @@ class ReversedInvoicePaymentTest extends TestCase
     #[TestWith(['PATCH', 'partially refunded'])]
     public function testReversedInvoiceRejectsTheEntireAllocation(string $method, string $funding): void
     {
-        $this->reverse(100);
+        $this->existingReversedInvoice(100);
         $otherId = $this->document('invoices?mark_sent=true', 50);
         $payload = ['invoices' => [
             ['invoice_id' => $otherId, 'amount' => 10],
@@ -186,7 +203,7 @@ class ReversedInvoicePaymentTest extends TestCase
     #[TestWith(['autoBill'])]
     public function testReversedInvoiceCannotBeSettledByTheInvoiceService(string $operation): void
     {
-        $invoice = $this->reverse($operation === 'autoBill' ? 200 : 100);
+        $invoice = $this->existingReversedInvoice($operation === 'autoBill' ? 200 : 100);
         $before = $this->state();
         match ($operation) {
             'markPaid' => $invoice->service()->markPaid()->save(),
@@ -203,7 +220,7 @@ class ReversedInvoicePaymentTest extends TestCase
     // #[TestWith(['QuickBooks'])]
     // public function testReversalRejectsInternalPaymentApplications(string $operation): void
     // {
-    //     $invoice = $this->reverse(100);
+    //     $invoice = $this->existingReversedInvoice(100);
     //     $payment = Payment::findOrFail($this->decodePrimaryKey($this->cash(20)));
     //     if ($operation === 'QuickBooks') {
     //         $invoice->sync = InvoiceSync::fromArray(['qb_id' => '123']);
@@ -225,7 +242,7 @@ class ReversedInvoicePaymentTest extends TestCase
 
     public function testPaymentUpdateRejectsTheReversedInvoiceAndLeavesAllFundsAvailable(): void
     {
-        $this->reverse(100);
+        $this->existingReversedInvoice(100);
         $otherId = $this->document('invoices?mark_sent=true', 50);
         $paymentId = $this->cash(20);
         $path = "/api/v1/payments/{$paymentId}";
@@ -254,7 +271,7 @@ class ReversedInvoicePaymentTest extends TestCase
     public function testMarkPaidRechecksStatusOnAnInvoiceLoadedBeforeReversal(): void
     {
         $stale = Invoice::findOrFail($this->decodePrimaryKey($this->invoiceId));
-        $this->reverse(100);
+        $this->existingReversedInvoice(100);
         $before = $this->state();
         $stale->service()->markPaid()->save();
         $this->assertEquals($before, $this->state());
@@ -262,7 +279,7 @@ class ReversedInvoicePaymentTest extends TestCase
 
     // public function testQuickbooksAttachmentSkipsReversedInvoiceBeforeFetchingPayments(): void
     // {
-    //     $invoice = $this->reverse(100);
+    //     $invoice = $this->existingReversedInvoice(100);
     //     $before = $this->state();
     //     $service = \Mockery::mock(QuickbooksService::class);
     //     $service->company = $invoice->company;
@@ -278,7 +295,7 @@ class ReversedInvoicePaymentTest extends TestCase
     // public function testQuickbooksImportOnlyPostsAgainstOpenInvoices(string $source, bool $reversed): void
     // {
     //     config(['services.quickbooks.client_id' => null]);
-    //     $invoice = $reversed ? $this->reverse(100) : Invoice::findOrFail($this->decodePrimaryKey($this->invoiceId));
+    //     $invoice = $reversed ? $this->existingReversedInvoice(100) : Invoice::findOrFail($this->decodePrimaryKey($this->invoiceId));
     //     $invoice->sync = InvoiceSync::fromArray(['qb_id' => '123']);
     //     $invoice->saveQuietly();
     //     $invoice->client->sync = ClientSync::fromArray(['qb_id' => '789']);
@@ -317,9 +334,9 @@ class ReversedInvoicePaymentTest extends TestCase
     //     }
     // }
 
-    private function document(string $endpoint, int $amount, array $fields = []): string
+    private function document(string $endpoint, int $amount): string
     {
-        return $this->postJson("/api/v1/{$endpoint}", $fields + [
+        return $this->postJson("/api/v1/{$endpoint}", [
             'client_id' => $this->clientId,
             'line_items' => [['product_key' => 'Service', 'cost' => $amount, 'quantity' => 1]],
         ])->assertOk()->json('data.id');
@@ -335,14 +352,13 @@ class ReversedInvoicePaymentTest extends TestCase
         ])->assertOk()->json('data.id');
     }
 
-    private function reverse(int $paid): Invoice
+    private function existingReversedInvoice(int $paid): Invoice
     {
         $this->cash($paid, $this->invoiceId);
-        $this->document('credits', $paid, ['invoice_id' => $this->invoiceId]);
         $invoice = Invoice::findOrFail($this->decodePrimaryKey($this->invoiceId));
-        $this->assertEquals(Invoice::STATUS_REVERSED, $invoice->status_id);
-        $this->assertEquals(200 - $paid, $invoice->balance);
-        $this->assertEquals(0, $invoice->client->balance);
+        // Existing reversed invoices still need settlement guards after removal of the action.
+        $invoice->status_id = Invoice::STATUS_REVERSED;
+        $invoice->saveQuietly();
 
         return $invoice;
     }

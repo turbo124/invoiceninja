@@ -13,6 +13,7 @@
 namespace Tests\Feature;
 
 use App\Factory\InvoiceItemFactory;
+use App\Jobs\Ninja\CheckCompanyData;
 use App\Models\Client;
 use App\Models\Invoice;
 use App\Utils\Traits\MakesHash;
@@ -63,7 +64,7 @@ class EntityPaidToDateTest extends TestCase
         $this->assertEquals($invoice->paid_to_date, 20);
     }
 
-    public function testPaidToDateWithInvoiceCancellation()
+    public function testRejectedReversalPreservesInvoiceAndClientPaidToDate(): void
     {
         $invoice = $this->bootNewInvoice();
 
@@ -71,9 +72,46 @@ class EntityPaidToDateTest extends TestCase
 
         $this->assertEquals(20, $invoice->paid_to_date);
 
-        $invoice->service()->handleReversal()->save();
+        $this->withExceptionHandling()->postJson('/api/v1/credits', [
+            'client_id' => $invoice->client->hashed_id,
+            'invoice_id' => $invoice->hashed_id,
+            'line_items' => [['quantity' => 1, 'cost' => 20]],
+        ])->assertUnprocessable()->assertJsonValidationErrors('invoice_id');
 
-        $this->assertEquals(0, $invoice->paid_to_date);
+        $this->assertEquals(20, $invoice->fresh()->paid_to_date);
+        $this->assertEquals(20, $invoice->client->fresh()->paid_to_date);
+        $this->assertEquals(0, $invoice->client->credits()->count());
+    }
+
+    public function testCompanyCheckReconcilesMixedPaymentAndDetectsAnIncorrectInvoiceBalance(): void
+    {
+        $invoice = $this->bootNewInvoice()->service()->markSent()->save();
+        $client = $invoice->client;
+        $creditId = $this->postJson('/api/v1/credits', [
+            'client_id' => $client->hashed_id,
+            'line_items' => [['quantity' => 1, 'cost' => 5]],
+        ])->assertOk()->json('data.id');
+        $this->postJson('/api/v1/payments', [
+            'client_id' => $client->hashed_id,
+            'amount' => 10,
+            'credits' => [['credit_id' => $creditId, 'amount' => 5]],
+            'invoices' => [['invoice_id' => $invoice->hashed_id, 'amount' => 15]],
+        ])->assertOk();
+
+        $invoice->refresh();
+        $this->assertEquals(5, $invoice->balance);
+        $this->assertEquals(15, $invoice->payments()->sole()->pivot->amount);
+
+        $company = $invoice->company;
+        $client->refresh()->setRelation('invoices', collect([$invoice]));
+        $company->setRelation('clients', collect([$client]));
+        $result = (new CheckCompanyData($company, 'mixed-payment'))->handle();
+        $this->assertContains('0 clients with incorrect invoice balances', $result);
+
+        $invoice->balance = 10;
+        $result = (new CheckCompanyData($company, 'mixed-payment'))->handle();
+        $this->assertContains('1 clients with incorrect invoice balances', $result);
+        $this->assertSame('errors', $result['status']);
     }
 
     private function bootNewInvoice()

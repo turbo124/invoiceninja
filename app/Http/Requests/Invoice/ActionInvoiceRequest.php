@@ -38,7 +38,7 @@ class ActionInvoiceRequest extends Request
     public function rules()
     {
         return [
-            'action' => ['required'],
+            'action' => ['required','not_in:reverse'],
         ];
     }
 
@@ -56,11 +56,9 @@ class ActionInvoiceRequest extends Request
                 $validator->errors()->add('action', 'This invoice cannot be deleted');
             } elseif ($this->action == 'cancel' && ! $this->invoiceCancellable($this->route('invoice'))) {
                 $validator->errors()->add('action', 'This invoice cannot be cancelled');
-            } elseif ($this->action == 'reverse' && ! $this->invoiceReversable($this->route('invoice'))) {
-                $validator->errors()->add('action', 'This invoice cannot be reversed');
             } elseif ($this->action == 'restore' && ! $this->invoiceRestorable($this->route('invoice'))) {
                 $validator->errors()->add('action', 'This invoice cannot be restored');
-            } elseif ( in_array($this->action, ['auto_bill','mark_paid']) && ! $this->invoicePayable($this->route('invoice'))) {
+            } elseif (in_array($this->action, ['auto_bill', 'mark_paid']) && ! $this->invoicePayable($this->route('invoice'))) {
                 $validator->errors()->add('action', 'This invoice cannot be marked as paid');
             }
         });

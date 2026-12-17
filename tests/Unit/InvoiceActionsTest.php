@@ -39,17 +39,15 @@ class InvoiceActionsTest extends TestCase
     {
 
         $this->assertTrue($this->invoiceDeletable($this->invoice));
-        $this->assertTrue($this->invoiceReversable($this->invoice));
         $this->assertTrue($this->invoiceCancellable($this->invoice));
     }
 
-    public function testInvoiceIsReversable()
+    public function testPaidInvoiceIsDeletableButCannotBeCancelled()
     {
 
         $this->invoice = $this->invoice->service()->markPaid()->save();
 
         $this->assertTrue($this->invoiceDeletable($this->invoice));
-        $this->assertTrue($this->invoiceReversable($this->invoice));
         $this->assertFalse($this->invoiceCancellable($this->invoice));
     }
 
@@ -67,7 +65,6 @@ class InvoiceActionsTest extends TestCase
         $this->invoice->service()->applyPayment($payment, 5)->save();
 
         $this->assertTrue($this->invoiceDeletable($this->invoice));
-        $this->assertTrue($this->invoiceReversable($this->invoice));
         $this->assertTrue($this->invoiceCancellable($this->invoice));
     }
 
@@ -77,7 +74,6 @@ class InvoiceActionsTest extends TestCase
         $this->invoice->delete();
 
         $this->assertTrue($this->invoiceDeletable($this->invoice));
-        $this->assertFalse($this->invoiceReversable($this->invoice));
         $this->assertFalse($this->invoiceCancellable($this->invoice));
     }
 }

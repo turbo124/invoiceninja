@@ -1190,7 +1190,7 @@ class TaxSummaryReportTest extends TestCase
         $this->account->delete();
     }
 
-    public function testInvoiceReversalAdjustsCashSummaryWithoutRefundingProfitLossIncome(): void
+    public function testRejectedReversalLeavesCashSummaryAndProfitLossUnchanged(): void
     {
         $this->buildData();
         $this->travelTo(\Carbon\Carbon::create(2026, 1, 10, 12));
@@ -1224,7 +1224,15 @@ class TaxSummaryReportTest extends TestCase
         $invoice->service()->markSent()->markPaid()->save();
 
         $this->travelTo(\Carbon\Carbon::create(2026, 2, 5, 12));
-        $invoice->fresh()->service()->handleReversal()->save();
+        $this->withExceptionHandling()->withHeaders([
+            'X-API-SECRET' => config('ninja.api_secret'),
+            'X-API-TOKEN' => app(\App\Utils\TruthSource::class)->getCompanyToken()->token,
+        ])->postJson('/api/v1/credits', [
+            'client_id' => $this->client->hashed_id,
+            'invoice_id' => $invoice->hashed_id,
+            'line_items' => [$item],
+        ])->assertUnprocessable()->assertJsonValidationErrors('invoice_id');
+
         $payload = [
             'start_date' => '2026-02-01',
             'end_date' => '2026-02-28',
@@ -1241,8 +1249,8 @@ class TaxSummaryReportTest extends TestCase
         $taxes = $property->getValue($summary);
         $amount = fn (string $key): float => (float) preg_replace('/[^0-9.\-]/', '', $taxes[$key]);
 
-        $this->assertSame(-110.0, $amount('cash_gross_sales'));
-        $this->assertSame(-110.0, $amount('cash_taxable_sales'));
+        $this->assertSame(0.0, $amount('cash_gross_sales'));
+        $this->assertSame(0.0, $amount('cash_taxable_sales'));
 
         $profit_loss = new ProfitLoss($this->company, [
             ...$payload,
@@ -1251,7 +1259,7 @@ class TaxSummaryReportTest extends TestCase
         ]);
         $profit_loss->build();
 
-        // Reversing the invoice unapplies the payment without refunding it.
+        // The January receipt must not generate a February adjustment.
         $this->assertSame(0.0, $profit_loss->getIncome());
         $this->assertSame(0.0, $profit_loss->getIncomeTaxes());
 

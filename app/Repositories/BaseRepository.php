@@ -419,10 +419,6 @@ class BaseRepository
                 $model->design_id = $this->decodePrimaryKey($client->getSetting('credit_design_id'));
             }
 
-            if ($this->new_model && !empty($data['invoice_id'])) {
-                $model->invoice_id = $data['invoice_id'];
-            }
-
             if ($this->new_model) {
                 event('eloquent.created: App\Models\Credit', $model);
             } else {

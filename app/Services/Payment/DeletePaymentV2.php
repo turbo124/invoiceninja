@@ -166,10 +166,6 @@ class DeletePaymentV2
 
             $this->payment->invoices()->each(function ($paymentable_invoice) {
 
-                if ($paymentable_invoice->status_id == Invoice::STATUS_REVERSED) {
-                    $this->update_client_paid_to_date = false;
-                    return;
-                }
 
                 /** @var \App\Models\Invoice $paymentable_invoice */
                 $net_deletable = BcMath::sub($paymentable_invoice->pivot->amount, $paymentable_invoice->pivot->refunded, 2);

@@ -131,7 +131,6 @@ use App\Events\Expense\ExpenseWasArchived;
 use App\Events\Expense\ExpenseWasRestored;
 use App\Events\Invoice\InvoiceWasArchived;
 use App\Events\Invoice\InvoiceWasRestored;
-use App\Events\Invoice\InvoiceWasReversed;
 use App\Events\Payment\PaymentWasArchived;
 use App\Events\Payment\PaymentWasRefunded;
 use App\Events\Payment\PaymentWasRestored;
@@ -226,7 +225,6 @@ use App\Listeners\Activity\VendorRestoredActivity;
 use App\Listeners\Document\DeleteCompanyDocuments;
 use App\Listeners\Invoice\InvoiceArchivedActivity;
 use App\Listeners\Invoice\InvoiceRestoredActivity;
-use App\Listeners\Invoice\InvoiceReversedActivity;
 use App\Listeners\Payment\PaymentRestoredActivity;
 use App\Listeners\Quote\QuoteApprovedNotification;
 use App\Listeners\Quote\QuoteRejectedNotification;
@@ -527,9 +525,6 @@ class EventServiceProvider extends ServiceProvider
         ],
         InvoiceWasRestored::class => [
             InvoiceRestoredActivity::class,
-        ],
-        InvoiceWasReversed::class => [
-            InvoiceReversedActivity::class,
         ],
         InvoiceWasCancelled::class => [
             InvoiceCancelledActivity::class,
