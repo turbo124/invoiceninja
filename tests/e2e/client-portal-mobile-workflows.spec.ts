@@ -26,6 +26,7 @@ foreach (['user-input', 'reject-input'] as $name) {
     $views[$name] = view($prefix.'quotes.includes.'.$name)->render();
 }
 $views['livewire-signature'] = view($prefix.'components.livewire.signature')->render();
+$views['copy-billing'] = view($prefix.'components.general.copy-billing-button', ['padding' => 'py-2'])->render();
 $client = new class {
     public function present() { return $this; }
     public function name() { return str_repeat('LongCompanyName', 8); }
@@ -335,13 +336,75 @@ test('Authorize.net ACH highlights unchecked authorization after focus leaves th
         <script type="module" src="/${entry.file}"></script>`);
 
     const checkbox = page.locator('#accept-terms');
+    const original = await checkbox.evaluate(input => getComputedStyle(input).borderColor);
     await checkbox.check();
     await checkbox.uncheck();
     await checkbox.blur();
+    await expect(checkbox).toHaveClass(/border-red-500/);
     await expect(checkbox).toHaveCSS('border-color', 'rgb(239, 68, 68)');
+    await expect(checkbox).not.toHaveCSS('border-color', original);
     await checkbox.check();
     await expect(checkbox).not.toHaveClass(/border-red-500/);
 });
+
+test('copy billing uses current form values and updates bound inputs and selects', async ({ page }) => {
+    await mount(page, `<form x-data="{city: '', country: ''}">
+        <input name="client_city" value="Old">
+        <input name="client_shipping_city" x-model="city">
+        <select name="client_country_id"><option>124</option><option>840</option></select>
+        <select name="client_shipping_country_id" x-model="country"><option>124</option><option>840</option></select>
+        <input name="client_shipping_postal_code" value="90210">
+        ${views['copy-billing']}<output x-text="city + '/' + country"></output>
+    </form>`);
+    await page.addScriptTag({ path: 'vendor/livewire/livewire/dist/livewire.js' });
+    await page.evaluate(() => (window as any).Alpine.start());
+    await page.locator('[name=client_city]').fill('Los Angeles');
+    await page.locator('[name=client_country_id]').selectOption('840');
+    await page.locator('#copy-billing-button').click();
+    await expect(page.locator('output')).toHaveText('Los Angeles/840');
+    await expect(page.locator('[name=client_shipping_postal_code]')).toHaveValue('90210');
+    await page.locator('[name=client_city]').clear();
+    await page.locator('[name=client_country_id]').selectOption('124');
+    await page.locator('#copy-billing-button').click();
+    await expect(page.locator('output')).toHaveText('/124');
+});
+
+for (const step of ['none', 'signature', 'terms']) {
+    test(`payment with ${step} submits exactly once with the selected invoice and gateway`, async ({ page }) => {
+        await mount(page, `<meta name="require-invoice-signature" content="${Number(step === 'signature')}">
+            <meta name="show-invoice-terms" content="${Number(step === 'terms')}">
+            <form id="payment-form">
+                <input type="hidden" name="company_gateway_id"><input type="hidden" name="payment_method_id">
+                <input type="hidden" name="signature"><input type="hidden" name="payable_invoices[0][invoice_id]" value="inv1">
+                <input type="hidden" name="payable_invoices[0][amount]" value="12.34">
+            </form>
+            <button class="dropdown-gateway-button" data-company-gateway-id="17" data-gateway-type-id="3">PayPal</button>
+            ${views.signature}${views.terms}`, 'resources/js/clients/invoices/payment.js');
+        const submissions = await page.evaluateHandle(() => {
+            const saved: Record<string, FormDataEntryValue>[] = [];
+            const form = document.querySelector<HTMLFormElement>('#payment-form')!;
+            form.submit = () => saved.push(Object.fromEntries(new FormData(form)));
+            return saved;
+        });
+        const pay = page.getByRole('button', { name: 'PayPal' });
+        await pay.click();
+        if (step !== 'none') {
+            expect(await submissions.jsonValue()).toEqual([]);
+            if (step === 'signature') {
+                await draw(page);
+                await page.locator('#signature-next-step').click();
+            } else {
+                await page.locator('#accept-terms-button').click();
+            }
+        }
+        await pay.click();
+        expect(await submissions.jsonValue()).toEqual([{
+            company_gateway_id: '17', payment_method_id: '3',
+            signature: step === 'signature' ? expect.stringMatching(/^data:image\//) : '',
+            'payable_invoices[0][invoice_id]': 'inv1', 'payable_invoices[0][amount]': '12.34',
+        }]);
+    });
+}
 
 test('payment cancellation rebuilds the steps and submits the newly selected gateway once', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
