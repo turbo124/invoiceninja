@@ -1,4 +1,8 @@
     ClientSettings:
+      description: |
+        Client overrides. Only the show and edit endpoints reveal local credentials
+        to users with edit permission. Omitting a key from submitted settings removes
+        its override. Null and the empty string are distinct local values.
       required:
         - currency_id
       properties:
@@ -636,13 +640,19 @@
           type: boolean
           example: false
         postmark_secret:
-          description: 'The Postmark secret API key'
-          type: string
-          example: '123456'
+          $ref: '#/components/schemas/LocalSettingSecret'
         mailgun_secret:
-          description: 'The Mailgun secret API key'
-          type: string
-          example: '123456'
+          $ref: '#/components/schemas/LocalSettingSecret'
+        brevo_secret:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        ses_access_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        ses_secret_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        mailgun_webhook_signing_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        postmark_webhook_signing_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
         mailgun_domain:
           description: 'The Mailgun domain'
           type: string

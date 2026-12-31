@@ -48,6 +48,7 @@ class OpenApiTransformerTest extends TestCase
         'ClientGatewayTokenTransformer' => 'ClientGatewayToken',
         'ClientTransformer' => 'Client',
         'CompanyGatewayTransformer' => 'CompanyGateway',
+        'CompanyGatewayEditTransformer' => 'CompanyGateway',
         'GatewayTransformer' => 'Gateway',
         'CompanyLedgerTransformer' => 'CompanyLedger',
         'CompanyTokenTransformer' => 'CompanyToken',
@@ -273,28 +274,32 @@ class OpenApiTransformerTest extends TestCase
 
         $fields = $transform ? [] : $parent[0];
 
-        // Arrays built in transform(): the returned literal, or $data = [...] plus $data['key'] = ... assignments,
-        // or array_merge(parent::transform(...), [...]) overriding some of the parent's values.
+        // A transformer can return or assign an array, inherit parent::transform(),
+        // and override fields with array_merge() or $data['key'] assignments.
         foreach ($transform ? $finder->find($transform->stmts, fn (Node $n) => $n instanceof Stmt\Return_ || $n instanceof Expr\Assign) : [] as $node) {
             if ($node instanceof Expr\Assign && $node->var instanceof Expr\ArrayDimFetch && $node->var->dim instanceof Node\Scalar\String_) {
                 $fields[$node->var->dim->value] = $this->type($node->expr);
                 continue;
             }
 
-            $arrays = [];
-            if ($node->expr instanceof Expr\Array_ && ($node instanceof Stmt\Return_ || $node->var instanceof Expr\Variable)) {
-                $arrays = [$node->expr];
-            } elseif ($node instanceof Stmt\Return_ && $node->expr instanceof Expr\FuncCall && $node->expr->name instanceof Node\Name && $node->expr->name->toString() === 'array_merge') {
-                foreach ($node->expr->args as $arg) {
-                    if ($arg->value instanceof Expr\StaticCall && $arg->value->class instanceof Node\Name && $arg->value->class->toString() === 'parent') {
-                        $fields += $parent[0];
-                    } elseif ($arg->value instanceof Expr\Array_) {
-                        $arrays[] = $arg->value;
-                    }
-                }
+            if ($node instanceof Expr\Assign && ! $node->var instanceof Expr\Variable) {
+                continue;
             }
 
+            $arrays = $node->expr instanceof Expr\FuncCall && $node->expr->name instanceof Node\Name && $node->expr->name->toString() === 'array_merge'
+                ? array_column($node->expr->args, 'value')
+                : [$node->expr];
+
             foreach ($arrays as $array) {
+                if ($array instanceof Expr\StaticCall && $array->class instanceof Node\Name && $array->class->toString() === 'parent'
+                    && $array->name instanceof Node\Identifier && $array->name->toString() === 'transform') {
+                    $fields += $parent[0];
+                }
+
+                if (! $array instanceof Expr\Array_) {
+                    continue;
+                }
+
                 foreach ($array->items as $item) {
                     if ($item?->key instanceof Node\Scalar\String_) {
                         $fields[$item->key->value] = $this->type($item->value);

@@ -2645,7 +2645,7 @@ paths:
       tags:
         - companies
       summary: "Updates an company"
-      description: "Handles the updating of an company by id"
+      description: 'Updates the company. Send `**********` to preserve an existing sensitive email setting. SMTP credentials use `********`.'
       operationId: updateCompany
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -2903,6 +2903,68 @@ paths:
           description: 'Server error'
         default:
           $ref: "#/components/responses/default"
+  "/api/v1/companies/{company}/reveal_settings":
+    post:
+      tags:
+        - companies
+      summary: "Reveal company settings"
+      description: |
+        Returns the active company with its sensitive email settings in plain text.
+        Requires administrator access and password confirmation. Supply X-API-PASSWORD
+        when confirmation is required. SMTP credentials remain masked and included
+        gateways still return `"{}"` for config.
+      operationId: revealCompanySettings
+      parameters:
+        - $ref: "#/components/parameters/X-API-TOKEN"
+        - $ref: "#/components/parameters/X-Requested-With"
+        - name: X-API-PASSWORD
+          in: header
+          description: "Login password if the session needs confirmation."
+          schema:
+            type: string
+            format: password
+        - $ref: "#/components/parameters/include"
+        - name: company
+          in: path
+          description: "Hashed ID of the active company"
+          required: true
+          schema:
+            type: string
+          example: D2J234DFA
+      responses:
+        200:
+          description: "Company with sensitive settings revealed"
+          headers:
+            Cache-Control:
+              description: "Prevents storage of the response."
+              schema:
+                type: string
+                example: "no-store, private"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Company'
+        401:
+          $ref: "#/components/responses/401"
+        412:
+          description: "Password confirmation is missing or invalid."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Invalid Password"
+                  errors:
+                    type: object
+        429:
+          $ref: "#/components/responses/429"
+        default:
+          $ref: "#/components/responses/default"
   "/api/v1/companies/current":
     post:
       tags:
@@ -2948,7 +3010,7 @@ paths:
       tags:
         - company_gateways
       summary: "Gets a list of company_gateways"
-      description: "Lists company_gateways, search and filters allow fine grained lists to be generated.\n\n        Query parameters can be added to performed more fine grained filtering of the company_gateways, these are handled by the CompanyGatewayFilters class which defines the methods available"
+      description: 'Lists company gateways matching the query filters. Each config is the string `"{}"`.'
       operationId: getCompanyGateways
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3078,7 +3140,7 @@ paths:
       tags:
         - company_gateways
       summary: "Shows an CompanyGateway"
-      description: "Displays an CompanyGateway by id"
+      description: "Returns the company gateway with its full JSON-encoded configuration."
       operationId: showCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3122,7 +3184,9 @@ paths:
       tags:
         - company_gateways
       summary: "Updates an CompanyGateway"
-      description: "Handles the updating of an CompanyGateway by id"
+      description: |
+        Updates the company gateway and returns its full configuration. To keep the
+        existing configuration, omit config or send `null`, `""` or `"{}"`.
       operationId: updateCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3218,7 +3282,7 @@ paths:
       tags:
         - company_gateways
       summary: "Shows an CompanyGateway for editting"
-      description: "Displays an CompanyGateway by id"
+      description: "Returns the company gateway with its full JSON-encoded configuration."
       operationId: editCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4652,7 +4716,7 @@ paths:
       tags:
         - group_settings
       summary: "Gets a list of group_settings"
-      description: "Lists group_settings, search and filters allow fine grained lists to be generated.\n\n        Query parameters can be added to performed more fine grained filtering of the group_settings, these are handled by the GroupSettingFilters class which defines the methods available"
+      description: 'Lists groups matching the query filters. Non-empty sensitive settings are masked as `**********`.'
       operationId: getGroupSettings
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4694,7 +4758,7 @@ paths:
       tags:
         - group_settings
       summary: "Adds a GroupSetting"
-      description: "Adds an GroupSetting to the system"
+      description: "Creates a group and masks non-empty sensitive settings in the response."
       operationId: storeGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4773,7 +4837,7 @@ paths:
       tags:
         - group_settings
       summary: "Shows an GroupSetting"
-      description: "Displays an GroupSetting by id"
+      description: "Returns the group with its locally stored sensitive settings visible only to users with edit permission. Included records remain masked."
       operationId: showGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4816,7 +4880,7 @@ paths:
       tags:
         - group_settings
       summary: "Updates an GroupSetting"
-      description: "Handles the updating of an GroupSetting by id"
+      description: "Updates the group. When submitting settings, omit an override to remove it or send `**********` to keep its local value. The response masks non-empty sensitive settings."
       operationId: updateGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4910,7 +4974,7 @@ paths:
       tags:
         - group_settings
       summary: "Shows an GroupSetting for editting"
-      description: "Displays an GroupSetting by id"
+      description: "Returns the group with its locally stored sensitive settings visible only to users with edit permission. Included records remain masked."
       operationId: editGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"

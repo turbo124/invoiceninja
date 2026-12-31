@@ -25,9 +25,12 @@
           type: boolean
           example: true
         config:
-          description: 'The configuration map for the gateway'
+          description: |
+            JSON-encoded configuration. Lists, bulk responses and included gateways
+            return the string `"{}"`. Authorized show, edit, create (POST), update and
+            clone responses return the full configuration.
           type: string
-          example: dfadsfdsafsafd
+          example: '{}'
         update_details:
           description: 'Determines if the client details should be updated.'
           type: boolean

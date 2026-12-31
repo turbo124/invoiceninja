@@ -1,4 +1,8 @@
     CompanySettings:
+      description: |
+        Non-empty email credentials and webhook signing keys are masked as `**********`.
+        Send that exact value on PUT to keep the stored value. Administrators can use
+        POST /api/v1/companies/{company}/reveal_settings to read the original values.
       type: object
       required:
         - currency_id
@@ -671,21 +675,23 @@
         postmark_secret:
           description: "The Postmark secret API key"
           type: string
-          example: "123456"
+          example: "**********"
         postmark_webhook_signing_key:
           description: "Signing key used to verify Postmark webhooks"
           type: string
           nullable: true
           default: ""
+          example: "**********"
         mailgun_secret:
           description: "The Mailgun secret API key"
           type: string
-          example: "123456"
+          example: "**********"
         mailgun_webhook_signing_key:
           description: "Signing key used to verify Mailgun webhooks"
           type: string
           nullable: true
           default: ""
+          example: "**********"
         mailgun_domain:
           description: "The Mailgun domain"
           type: string
@@ -936,6 +942,7 @@
         brevo_secret:
           description: 'The Brevo API key used to send emails'
           type: string
+          example: "**********"
         client_portal_enable_uploads:
           description: 'Whether clients can upload documents in the client portal'
           type: boolean
@@ -1084,6 +1091,7 @@
         ses_access_key:
           description: 'The Amazon SES access key id'
           type: string
+          example: "**********"
         ses_from_address:
           description: 'The Amazon SES sending address, must be verified in AWS'
           type: string
@@ -1093,6 +1101,7 @@
         ses_secret_key:
           description: 'The Amazon SES secret key'
           type: string
+          example: "**********"
         ses_topic_arn:
           description: 'The Amazon SES topic ARN, only needed for webhook tracking'
           type: string

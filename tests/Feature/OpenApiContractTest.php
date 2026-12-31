@@ -69,7 +69,7 @@ class OpenApiContractTest extends TestCase
      *   Deleting that company would take the test account with it
      */
     private const ENTITIES = [
-        'client' => ['/api/v1/clients', ['name' => 'Contract Test Client']],
+        'client' => ['/api/v1/clients', ['name' => 'Contract Test Client', 'settings' => ['currency_id' => '1', 'postmark_secret' => 'contract-secret', 'brevo_secret' => null, 'mailgun_secret' => '']]],
         'invoice' => ['/api/v1/invoices', ['client_id' => '{client}', 'line_items' => self::LINE_ITEMS]],
         'quote' => ['/api/v1/quotes', ['client_id' => '{client}', 'line_items' => self::LINE_ITEMS]],
         'credit' => ['/api/v1/credits', ['client_id' => '{client}', 'line_items' => self::LINE_ITEMS]],
@@ -88,7 +88,7 @@ class OpenApiContractTest extends TestCase
         'payment_term' => ['/api/v1/payment_terms', ['name' => 'Contract Test Term', 'num_days' => 45]],
         'task_status' => ['/api/v1/task_statuses', ['name' => 'Contract Test Status']],
         'design' => ['/api/v1/designs', ['name' => 'Contract Test Design', 'design' => ['body' => '<div></div>', 'includes' => '', 'product' => '', 'task' => '', 'footer' => '', 'header' => '']]],
-        'group_setting' => ['/api/v1/group_settings', ['name' => 'Contract Test Group', 'settings' => ['currency_id' => '1']]],
+        'group_setting' => ['/api/v1/group_settings', ['name' => 'Contract Test Group', 'settings' => ['currency_id' => '1', 'ses_access_key' => 'contract-key', 'ses_secret_key' => null]]],
         'location' => ['/api/v1/locations', ['name' => 'Contract Test Location', 'client_id' => '{client}']],
         'tag' => ['/api/v1/tags', ['name' => 'Contract Test Tag', 'entity_type' => 'App\\Models\\Invoice'], ['create']],
         'token' => ['/api/v1/tokens', ['name' => 'Contract Test Token']],
@@ -126,6 +126,7 @@ class OpenApiContractTest extends TestCase
         'login' => ['post', '/api/v1/login', [], ['email' => '{me.email}', 'password' => self::PASSWORD] + self::NOTHING_CHANGED],
         'current company' => ['post', '/api/v1/companies/current'],
         'default company' => ['post', '/api/v1/companies/{company}/default', ['company' => '{company}']],
+        'reveal company settings' => ['post', '/api/v1/companies/{company}/reveal_settings', ['company' => '{company}']],
         'search' => ['post', '/api/v1/search', [], ['search' => 'Contract']],
         'one time token' => ['post', '/api/v1/one_time_token', [], ['context' => 'contract']],
         'temporary url' => ['post', '/api/v1/one_time_token/temporary_url', [], ['context' => 'portal', 'contact_key' => '{client.contacts.0.contact_key}']],

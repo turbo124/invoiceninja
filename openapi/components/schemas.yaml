@@ -35,6 +35,24 @@
             type: string
             example: '[''name'',''date'']'
       type: object
+    LocalSettingSecret:
+      type: string
+      nullable: true
+      description: |
+        A local credential. Only non-empty values are masked as `**********`.
+        Sending the mask preserves a local value if present and never copies
+        an inherited value. Send a new value to set or replace the credential.
+      example: '**********'
+    SettingsMap:
+      description: 'Settings keyed by display label, or an empty array when no settings apply.'
+      oneOf:
+        - type: object
+          minProperties: 1
+          additionalProperties: true
+        - type: array
+          maxItems: 0
+          items:
+            type: object
     GroupSetting:
       properties:
         id:
@@ -46,9 +64,27 @@
           type: string
           example: 'A groupies group'
         settings:
-          description: 'The settings object'
+          description: |
+            Group overrides. Only the show and edit endpoints reveal local credentials
+            to users with edit permission. Omitting a key from submitted settings removes
+            its override. Null and the empty string are distinct local values.
           type: object
-          example: {}
+          additionalProperties: true
+          properties:
+            postmark_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            mailgun_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            brevo_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            ses_access_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            ses_secret_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            mailgun_webhook_signing_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            postmark_webhook_signing_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
         archived_at:
           description: 'When the group setting was archived, as a Unix timestamp in seconds; 0 when it is not archived'
           type: integer

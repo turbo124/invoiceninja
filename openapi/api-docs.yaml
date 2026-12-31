@@ -2764,7 +2764,7 @@ paths:
       tags:
         - companies
       summary: "Updates an company"
-      description: "Handles the updating of an company by id"
+      description: 'Updates the company. Send `**********` to preserve an existing sensitive email setting. SMTP credentials use `********`.'
       operationId: updateCompany
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3022,6 +3022,68 @@ paths:
           description: 'Server error'
         default:
           $ref: "#/components/responses/default"
+  "/api/v1/companies/{company}/reveal_settings":
+    post:
+      tags:
+        - companies
+      summary: "Reveal company settings"
+      description: |
+        Returns the active company with its sensitive email settings in plain text.
+        Requires administrator access and password confirmation. Supply X-API-PASSWORD
+        when confirmation is required. SMTP credentials remain masked and included
+        gateways still return `"{}"` for config.
+      operationId: revealCompanySettings
+      parameters:
+        - $ref: "#/components/parameters/X-API-TOKEN"
+        - $ref: "#/components/parameters/X-Requested-With"
+        - name: X-API-PASSWORD
+          in: header
+          description: "Login password if the session needs confirmation."
+          schema:
+            type: string
+            format: password
+        - $ref: "#/components/parameters/include"
+        - name: company
+          in: path
+          description: "Hashed ID of the active company"
+          required: true
+          schema:
+            type: string
+          example: D2J234DFA
+      responses:
+        200:
+          description: "Company with sensitive settings revealed"
+          headers:
+            Cache-Control:
+              description: "Prevents storage of the response."
+              schema:
+                type: string
+                example: "no-store, private"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Company'
+        401:
+          $ref: "#/components/responses/401"
+        412:
+          description: "Password confirmation is missing or invalid."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Invalid Password"
+                  errors:
+                    type: object
+        429:
+          $ref: "#/components/responses/429"
+        default:
+          $ref: "#/components/responses/default"
   "/api/v1/companies/current":
     post:
       tags:
@@ -3067,7 +3129,7 @@ paths:
       tags:
         - company_gateways
       summary: "Gets a list of company_gateways"
-      description: "Lists company_gateways, search and filters allow fine grained lists to be generated.\n\n        Query parameters can be added to performed more fine grained filtering of the company_gateways, these are handled by the CompanyGatewayFilters class which defines the methods available"
+      description: 'Lists company gateways matching the query filters. Each config is the string `"{}"`.'
       operationId: getCompanyGateways
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3197,7 +3259,7 @@ paths:
       tags:
         - company_gateways
       summary: "Shows an CompanyGateway"
-      description: "Displays an CompanyGateway by id"
+      description: "Returns the company gateway with its full JSON-encoded configuration."
       operationId: showCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3241,7 +3303,9 @@ paths:
       tags:
         - company_gateways
       summary: "Updates an CompanyGateway"
-      description: "Handles the updating of an CompanyGateway by id"
+      description: |
+        Updates the company gateway and returns its full configuration. To keep the
+        existing configuration, omit config or send `null`, `""` or `"{}"`.
       operationId: updateCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -3337,7 +3401,7 @@ paths:
       tags:
         - company_gateways
       summary: "Shows an CompanyGateway for editting"
-      description: "Displays an CompanyGateway by id"
+      description: "Returns the company gateway with its full JSON-encoded configuration."
       operationId: editCompanyGateway
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4771,7 +4835,7 @@ paths:
       tags:
         - group_settings
       summary: "Gets a list of group_settings"
-      description: "Lists group_settings, search and filters allow fine grained lists to be generated.\n\n        Query parameters can be added to performed more fine grained filtering of the group_settings, these are handled by the GroupSettingFilters class which defines the methods available"
+      description: 'Lists groups matching the query filters. Non-empty sensitive settings are masked as `**********`.'
       operationId: getGroupSettings
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4813,7 +4877,7 @@ paths:
       tags:
         - group_settings
       summary: "Adds a GroupSetting"
-      description: "Adds an GroupSetting to the system"
+      description: "Creates a group and masks non-empty sensitive settings in the response."
       operationId: storeGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4892,7 +4956,7 @@ paths:
       tags:
         - group_settings
       summary: "Shows an GroupSetting"
-      description: "Displays an GroupSetting by id"
+      description: "Returns the group with its locally stored sensitive settings visible only to users with edit permission. Included records remain masked."
       operationId: showGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -4935,7 +4999,7 @@ paths:
       tags:
         - group_settings
       summary: "Updates an GroupSetting"
-      description: "Handles the updating of an GroupSetting by id"
+      description: "Updates the group. When submitting settings, omit an override to remove it or send `**********` to keep its local value. The response masks non-empty sensitive settings."
       operationId: updateGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -5029,7 +5093,7 @@ paths:
       tags:
         - group_settings
       summary: "Shows an GroupSetting for editting"
-      description: "Displays an GroupSetting by id"
+      description: "Returns the group with its locally stored sensitive settings visible only to users with edit permission. Included records remain masked."
       operationId: editGroupSetting
       parameters:
         - $ref: "#/components/parameters/X-API-TOKEN"
@@ -14658,6 +14722,8 @@ paths:
             --header 'Accept: application/json'
       description: |
             ###  GET /api/v1/clients  
+            Client lists and nested clients mask non-empty sensitive settings as `**********`.
+
             When retrieving a list of clients you can also chain query parameters in order to filter the dataset that is returned. For example, you can send a request to the following URL to retrieve clients that have a balance greater than 1000
               
             ```
@@ -14868,7 +14934,7 @@ paths:
       description: |
 
         ##  POST /api/v1/clients  
-        Adds a client to a company
+        Adds a client to a company. The response masks non-empty sensitive settings.
           
         > 🚨 Important    
         When creating (or updating) a client you must include the child contacts with all mutating requests. Client contacts cannot be modified in isolation.
@@ -14965,7 +15031,8 @@ paths:
       description: |
         ##  GET /api/v1/clients/{id}
 
-        Displays a client by id
+        Returns locally stored sensitive settings only to users with edit permission.
+        Included records remain masked.
 
       x-codeSamples:
       - lang: php
@@ -15028,7 +15095,8 @@ paths:
       description: |
         ##  PUT /api/v1/clients/{id}
 
-        Handles the updating of a client by id
+        When submitting settings, omit an override to remove it or send `**********`
+        to keep its local value. The response masks non-empty sensitive settings.
 
         > 🚨 Important    
         When creating (or updating) a client you must include the child contacts with all mutating requests. Client contacts cannot be modified in isolation.
@@ -15192,7 +15260,8 @@ paths:
       summary: 'Edit Client'
       description: |
         ##  GET /api/v1/clients/{id}/edit
-        Displays a client by id, essentially an alias of the show route
+        Returns locally stored sensitive settings only to users with edit permission.
+        Included records remain masked.
       x-codeSamples:
       - lang: php
         label: php
@@ -15939,7 +16008,7 @@ paths:
       tags:
         - clients
       summary: 'Get resolved client settings map'
-      description: 'Returns the settings set on the client itself and the settings inherited only from its group, with their labels and values. Read-only POST. Requires view access to the client. Returns the effective settings map and its sources.'
+      description: 'Returns the settings set on the client itself and the settings inherited only from its group, with their labels and values. Requires view access to the client. Both maps mask non-empty sensitive settings, even for editors.'
       operationId: getClientSettingsMap
       parameters:
         -
@@ -15969,13 +16038,9 @@ paths:
                 type: object
                 properties:
                   group_settings:
-                    type: array
-                    items:
-                      type: object
+                    $ref: '#/components/schemas/SettingsMap'
                   client_settings:
-                    type: array
-                    items:
-                      type: object
+                    $ref: '#/components/schemas/SettingsMap'
         401:
           $ref: '#/components/responses/401'
         403:
@@ -24598,6 +24663,24 @@ components:
             type: string
             example: '[''name'',''date'']'
       type: object
+    LocalSettingSecret:
+      type: string
+      nullable: true
+      description: |
+        A local credential. Only non-empty values are masked as `**********`.
+        Sending the mask preserves a local value if present and never copies
+        an inherited value. Send a new value to set or replace the credential.
+      example: '**********'
+    SettingsMap:
+      description: 'Settings keyed by display label, or an empty array when no settings apply.'
+      oneOf:
+        - type: object
+          minProperties: 1
+          additionalProperties: true
+        - type: array
+          maxItems: 0
+          items:
+            type: object
     GroupSetting:
       properties:
         id:
@@ -24609,9 +24692,27 @@ components:
           type: string
           example: 'A groupies group'
         settings:
-          description: 'The settings object'
+          description: |
+            Group overrides. Only the show and edit endpoints reveal local credentials
+            to users with edit permission. Omitting a key from submitted settings removes
+            its override. Null and the empty string are distinct local values.
           type: object
-          example: {}
+          additionalProperties: true
+          properties:
+            postmark_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            mailgun_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            brevo_secret:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            ses_access_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            ses_secret_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            mailgun_webhook_signing_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
+            postmark_webhook_signing_key:
+              $ref: '#/components/schemas/LocalSettingSecret'
         archived_at:
           description: 'When the group setting was archived, as a Unix timestamp in seconds; 0 when it is not archived'
           type: integer
@@ -25626,6 +25727,7 @@ components:
             - 882: Samoa (WS/WSM)
             - 887: Yemen (YE/YEM)
             - 894: Zambia (ZM/ZMB)
+
     VendorRequest:
       required:
         - name
@@ -32053,9 +32155,12 @@ components:
           type: boolean
           example: true
         config:
-          description: 'The configuration map for the gateway'
+          description: |
+            JSON-encoded configuration. Lists, bulk responses and included gateways
+            return the string `"{}"`. Authorized show, edit, create (POST), update and
+            clone responses return the full configuration.
           type: string
-          example: dfadsfdsafsafd
+          example: '{}'
         update_details:
           description: 'Determines if the client details should be updated.'
           type: boolean
@@ -32544,6 +32649,10 @@ components:
       type: object
 
     ClientSettings:
+      description: |
+        Client overrides. Only the show and edit endpoints reveal local credentials
+        to users with edit permission. Omitting a key from submitted settings removes
+        its override. Null and the empty string are distinct local values.
       required:
         - currency_id
       properties:
@@ -33181,13 +33290,19 @@ components:
           type: boolean
           example: false
         postmark_secret:
-          description: 'The Postmark secret API key'
-          type: string
-          example: '123456'
+          $ref: '#/components/schemas/LocalSettingSecret'
         mailgun_secret:
-          description: 'The Mailgun secret API key'
-          type: string
-          example: '123456'
+          $ref: '#/components/schemas/LocalSettingSecret'
+        brevo_secret:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        ses_access_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        ses_secret_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        mailgun_webhook_signing_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
+        postmark_webhook_signing_key:
+          $ref: '#/components/schemas/LocalSettingSecret'
         mailgun_domain:
           description: 'The Mailgun domain'
           type: string
@@ -33843,6 +33958,10 @@ components:
           type: string
       type: object
     CompanySettings:
+      description: |
+        Non-empty email credentials and webhook signing keys are masked as `**********`.
+        Send that exact value on PUT to keep the stored value. Administrators can use
+        POST /api/v1/companies/{company}/reveal_settings to read the original values.
       type: object
       required:
         - currency_id
@@ -34515,21 +34634,23 @@ components:
         postmark_secret:
           description: "The Postmark secret API key"
           type: string
-          example: "123456"
+          example: "**********"
         postmark_webhook_signing_key:
           description: "Signing key used to verify Postmark webhooks"
           type: string
           nullable: true
           default: ""
+          example: "**********"
         mailgun_secret:
           description: "The Mailgun secret API key"
           type: string
-          example: "123456"
+          example: "**********"
         mailgun_webhook_signing_key:
           description: "Signing key used to verify Mailgun webhooks"
           type: string
           nullable: true
           default: ""
+          example: "**********"
         mailgun_domain:
           description: "The Mailgun domain"
           type: string
@@ -34780,6 +34901,7 @@ components:
         brevo_secret:
           description: 'The Brevo API key used to send emails'
           type: string
+          example: "**********"
         client_portal_enable_uploads:
           description: 'Whether clients can upload documents in the client portal'
           type: boolean
@@ -34928,6 +35050,7 @@ components:
         ses_access_key:
           description: 'The Amazon SES access key id'
           type: string
+          example: "**********"
         ses_from_address:
           description: 'The Amazon SES sending address, must be verified in AWS'
           type: string
@@ -34937,6 +35060,7 @@ components:
         ses_secret_key:
           description: 'The Amazon SES secret key'
           type: string
+          example: "**********"
         ses_topic_arn:
           description: 'The Amazon SES topic ARN, only needed for webhook tracking'
           type: string

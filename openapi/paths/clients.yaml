@@ -24,6 +24,8 @@
             --header 'Accept: application/json'
       description: |
             ###  GET /api/v1/clients  
+            Client lists and nested clients mask non-empty sensitive settings as `**********`.
+
             When retrieving a list of clients you can also chain query parameters in order to filter the dataset that is returned. For example, you can send a request to the following URL to retrieve clients that have a balance greater than 1000
               
             ```
@@ -234,7 +236,7 @@
       description: |
 
         ##  POST /api/v1/clients  
-        Adds a client to a company
+        Adds a client to a company. The response masks non-empty sensitive settings.
           
         > 🚨 Important    
         When creating (or updating) a client you must include the child contacts with all mutating requests. Client contacts cannot be modified in isolation.
@@ -331,7 +333,8 @@
       description: |
         ##  GET /api/v1/clients/{id}
 
-        Displays a client by id
+        Returns locally stored sensitive settings only to users with edit permission.
+        Included records remain masked.
 
       x-codeSamples:
       - lang: php
@@ -394,7 +397,8 @@
       description: |
         ##  PUT /api/v1/clients/{id}
 
-        Handles the updating of a client by id
+        When submitting settings, omit an override to remove it or send `**********`
+        to keep its local value. The response masks non-empty sensitive settings.
 
         > 🚨 Important    
         When creating (or updating) a client you must include the child contacts with all mutating requests. Client contacts cannot be modified in isolation.
@@ -558,7 +562,8 @@
       summary: 'Edit Client'
       description: |
         ##  GET /api/v1/clients/{id}/edit
-        Displays a client by id, essentially an alias of the show route
+        Returns locally stored sensitive settings only to users with edit permission.
+        Included records remain masked.
       x-codeSamples:
       - lang: php
         label: php
@@ -1305,7 +1310,7 @@
       tags:
         - clients
       summary: 'Get resolved client settings map'
-      description: 'Returns the settings set on the client itself and the settings inherited only from its group, with their labels and values. Read-only POST. Requires view access to the client. Returns the effective settings map and its sources.'
+      description: 'Returns the settings set on the client itself and the settings inherited only from its group, with their labels and values. Requires view access to the client. Both maps mask non-empty sensitive settings, even for editors.'
       operationId: getClientSettingsMap
       parameters:
         -
@@ -1335,13 +1340,9 @@
                 type: object
                 properties:
                   group_settings:
-                    type: array
-                    items:
-                      type: object
+                    $ref: '#/components/schemas/SettingsMap'
                   client_settings:
-                    type: array
-                    items:
-                      type: object
+                    $ref: '#/components/schemas/SettingsMap'
         401:
           $ref: '#/components/responses/401'
         403:
