@@ -17,6 +17,8 @@ use App\Factory\CompanyUserFactory;
 use App\Http\Middleware\ContactRegister;
 use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\Account;
+use App\Models\Client;
+use App\Models\ClientContact;
 use App\Models\Company;
 use App\Models\User;
 use App\Services\ClientPortal\CustomFieldService;
@@ -24,6 +26,7 @@ use App\Utils\Traits\AppSetup;
 use Faker\Factory;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use PHPUnit\Framework\Attributes\TestWith;
 use stdClass;
 use Tests\TestCase;
 
@@ -224,7 +227,43 @@ class ClientRegistrationCustomFieldsTest extends TestCase
         $response->assertSessionHasErrors('custom_value1');
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testRegistrationRejectsAnEmailUsedByAnotherCompanyOnTheSameAccount(bool $emailVisible): void
+    {
+        $contact = $this->createContactInAnotherCompany($this->account);
+        $fields = $this->company->client_registration_fields;
+        foreach ($fields as $index => $field) {
+            if ($field['key'] === 'email') {
+                $fields[$index]['visible'] = $emailVisible;
+            }
+        }
+        $this->company->update(['client_registration_fields' => $fields]);
+
+        $this->post(
+            route('client.register', $this->company->company_key),
+            $this->validPayload(['email' => $contact->email])
+        )->assertSessionHasErrors('email');
+
+        $this->assertGuest('contact');
+        $this->assertDatabaseMissing('clients', ['company_id' => $this->company->id]);
+        $this->assertDatabaseMissing('client_contacts', ['company_id' => $this->company->id]);
+    }
+
     // --- POST: success ---
+
+    public function testRegistrationAllowsAnEmailUsedOnlyOnADifferentAccount(): void
+    {
+        $contact = $this->createContactInAnotherCompany(Account::factory()->create());
+
+        $this->post(
+            route('client.register', $this->company->company_key),
+            $this->validPayload(['email' => $contact->email])
+        )->assertSessionHasNoErrors()->assertRedirect(route('client.dashboard'));
+
+        $this->assertAuthenticated('contact');
+        $this->assertDatabaseHas('client_contacts', ['company_id' => $this->company->id, 'email' => $contact->email]);
+    }
 
     public function testRegistrationAcceptsAnRfcEmailWithoutDnsAndStillRejectsDuplicates(): void
     {
@@ -277,6 +316,19 @@ class ClientRegistrationCustomFieldsTest extends TestCase
     }
 
     // --- Helpers ---
+
+    private function createContactInAnotherCompany(Account $account): ClientContact
+    {
+        $company = Company::factory()->create(['account_id' => $account->id, 'client_can_register' => false]);
+        $user = User::factory()->create(['account_id' => $account->id]);
+        $client = Client::factory()->create(['company_id' => $company->id, 'user_id' => $user->id]);
+
+        return ClientContact::factory()->create([
+            'company_id' => $company->id,
+            'user_id' => $user->id,
+            'client_id' => $client->id,
+        ]);
+    }
 
     private function validPayload(array $overrides = []): array
     {

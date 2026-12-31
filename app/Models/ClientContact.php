@@ -17,6 +17,7 @@ use App\Utils\Ninja;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ConditionalRules;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Unique;
 use Elastic\ScoutDriverPlus\Searchable;
 use App\Jobs\Mail\NinjaMailer;
 use App\Utils\Traits\AppSetup;
@@ -249,21 +250,21 @@ class ClientContact extends Authenticatable implements HasLocalePreference
         return $this->encodePrimaryKey($this->id);
     }
 
+    public static function uniqueEmailForAccount(int $accountId): Unique
+    {
+        return Rule::unique('client_contacts', 'email')
+            ->where(fn ($query) => $query->whereIn(
+                'company_id',
+                Company::query()->select('id')->where('account_id', $accountId)
+            ));
+    }
+
     public function uniqueEmailRule(string $field = 'contact_email'): ConditionalRules
     {
         // Existing contacts may already share an address. Only check proposed changes.
         return Rule::when(
             fn ($input) => !is_string($input->{$field}) || Str::lower($input->{$field}) !== Str::lower($this->email ?? ''),
-            [
-                Rule::unique('client_contacts', 'email')
-                    ->where(fn ($query) => $query->whereIn(
-                        'company_id',
-                        Company::query()
-                            ->select('id')
-                            ->where('account_id', $this->company->account_id)
-                    ))
-                    ->ignore($this->id),
-            ]
+            fn () => [self::uniqueEmailForAccount($this->company->account_id)->ignore($this->id)]
         );
     }
 

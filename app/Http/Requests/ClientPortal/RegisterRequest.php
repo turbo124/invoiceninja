@@ -15,9 +15,9 @@ namespace App\Http\Requests\ClientPortal;
 use App\Services\ClientPortal\CustomFieldService;
 use App\Utils\Ninja;
 use App\Models\Account;
+use App\Models\ClientContact;
 use App\Models\Company;
 use App\Libraries\MultiDB;
-use Illuminate\Validation\Rule;
 use Illuminate\Foundation\Http\FormRequest;
 use App\Http\ValidationRules\Turnstile\Turnstile;
 
@@ -59,14 +59,16 @@ class RegisterRequest extends FormRequest
             }
         }
 
-        foreach (array_keys($rules) as $field) {
-            if ($field === 'email') {
-                $rules[$field] = array_merge($rules[$field], ['email:rfc', 'max:191', Rule::unique('client_contacts')->where('company_id', $company->id)]);
-            }
+        // Company switching matches contacts by email across the account.
+        $rules['email'] = [
+            ...($rules['email'] ?? ['sometimes']),
+            'email:rfc',
+            'max:191',
+            ClientContact::uniqueEmailForAccount($company->account_id),
+        ];
 
-            if ($field === 'password') {
-                $rules[$field] = array_merge($rules[$field], ['string', 'min:6', 'confirmed']);
-            }
+        if (isset($rules['password'])) {
+            $rules['password'] = [...$rules['password'], 'string', 'min:6', 'confirmed'];
         }
 
         if ($company->settings->client_portal_terms || $company->settings->client_portal_privacy_policy) {
