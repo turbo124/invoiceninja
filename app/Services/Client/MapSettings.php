@@ -12,6 +12,7 @@
 
 namespace App\Services\Client;
 
+use App\DataMapper\Settings\SettingsData;
 use App\Models\CompanyGateway;
 use App\Models\Client;
 use App\Services\AbstractService;
@@ -211,7 +212,7 @@ class MapSettings extends AbstractService
     private function mapSettings(array $settings): array
     {
 
-        return collect($settings)->mapWithKeys(function ($value, $key) {
+        return collect(SettingsData::maskSensitive($settings))->mapWithKeys(function ($value, $key) {
 
             if ($key == "company_gateway_ids") {
                 $key = "company_gateways";

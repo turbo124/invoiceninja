@@ -12,7 +12,6 @@
 
 namespace App\Transformers;
 
-use stdClass;
 use App\Models\Client;
 use App\Models\Activity;
 use App\Models\Document;
@@ -162,7 +161,7 @@ class ClientTransformer extends EntityTransformer
             'shipping_state' => $client->shipping_state ?: '',
             'shipping_postal_code' => $client->shipping_postal_code ?: '',
             'shipping_country_id' => (string) $client->shipping_country_id ?: '',
-            'settings' => $client->settings ?: new stdClass(),
+            'settings' => $this->transformLocalSettings($client),
             'is_deleted' => (bool) $client->is_deleted,
             'vat_number' => $client->vat_number ?: '',
             'id_number' => $client->id_number ?: '',

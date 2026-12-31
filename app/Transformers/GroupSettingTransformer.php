@@ -15,7 +15,6 @@ namespace App\Transformers;
 use App\Models\Document;
 use App\Models\GroupSetting;
 use App\Utils\Traits\MakesHash;
-use stdClass;
 
 /**
  * class ClientTransformer.
@@ -43,7 +42,7 @@ class GroupSettingTransformer extends EntityTransformer
         return [
             'id' => $this->encodePrimaryKey($group_setting->id),
             'name' => (string) $group_setting->name ?: '',
-            'settings' => $group_setting->settings ?: new stdClass(),
+            'settings' => $this->transformLocalSettings($group_setting),
             'created_at' => (int) $group_setting->created_at,
             'updated_at' => (int) $group_setting->updated_at,
             'archived_at' => (int) $group_setting->deleted_at,

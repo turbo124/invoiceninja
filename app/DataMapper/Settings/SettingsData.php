@@ -12,6 +12,8 @@
 
 namespace App\DataMapper\Settings;
 
+use App\Models\Company;
+
 class SettingsData
 {
     public bool $auto_archive_invoice = false; // @implemented
@@ -492,6 +494,17 @@ class SettingsData
 
     private mixed $object;
 
+    public static function maskSensitive(array $settings): array
+    {
+        foreach (Company::SENSITIVE_SETTINGS as $key) {
+            if (($settings[$key] ?? '') !== '') {
+                $settings[$key] = Company::SETTINGS_MASK;
+            }
+        }
+
+        return $settings;
+    }
+
     public function cast(mixed $object)
     {
         if (is_array($object)) {
@@ -500,6 +513,10 @@ class SettingsData
 
         if (is_object($object)) {
             foreach ($object as $key => $value) {
+                // Local credentials are nullable strings, including keys absent from the defaults.
+                if (($value === null || is_string($value)) && in_array($key, Company::SENSITIVE_SETTINGS, true)) {
+                    continue;
+                }
 
                 try {
                     settype($object->{$key}, gettype($this->{$key}));

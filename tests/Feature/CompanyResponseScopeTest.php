@@ -12,6 +12,7 @@ namespace Tests\Feature;
 use App\DataMapper\CompanySettings;
 use App\Factory\CompanyGatewayFactory;
 use App\Factory\CompanyUserFactory;
+use App\Factory\GroupSettingFactory;
 use App\Http\Controllers\AccountController;
 use App\Http\Requests\Account\CreateAccountRequest;
 use App\Models\Account;
@@ -244,6 +245,339 @@ class CompanyResponseScopeTest extends TestCase
                 $response->assertJsonPath("data.settings.$field", Company::SETTINGS_MASK);
             }
         }
+    }
+
+    private function createSettingsRecords(bool $admin = true): array
+    {
+        $this->createFixture($admin);
+        $group = GroupSettingFactory::create($this->companies[0]->id, $this->owner->id);
+        $group->name = 'Local settings';
+        $group->settings = (object) ['mailgun_secret' => 'group-only'];
+        $group->save();
+        $this->records[0]['group'] = $group;
+        $client = $this->records[0]['client'];
+        $client->group_settings_id = $group->id;
+        $client->settings = (object) ['ses_secret_key' => 'client-only'];
+        $client->save();
+        $this->withHeaders(['X-API-SECRET' => config('ninja.api_secret'), 'X-API-TOKEN' => $this->tokens[0]]);
+
+        return ['companies' => $this->companies[0], 'group_settings' => $group, 'clients' => $client];
+    }
+
+    public static function sensitiveSettingsTransitions(): iterable
+    {
+        $null = array_fill_keys(Company::SENSITIVE_SETTINGS, null);
+        $empty = array_fill_keys(Company::SENSITIVE_SETTINGS, '');
+        $mask = array_fill_keys(Company::SENSITIVE_SETTINGS, '**********');
+        $stored = $replacement = [];
+        foreach (Company::SENSITIVE_SETTINGS as $field) {
+            $stored[$field] = 'original-secret-'.$field;
+            $replacement[$field] = 'replacement-secret-'.$field;
+        }
+
+        // Initial values, submitted values, expected local overrides, expected company defaults.
+        foreach (['absent' => [], 'null' => $null, 'empty' => $empty, 'populated' => $stored] as $state => $initial) {
+            yield "$state to omitted" => [$initial, [], [], $empty];
+            yield "$state to null" => [$initial, $null, $null, $empty];
+            yield "$state to empty" => [$initial, $empty, $empty, $empty];
+            yield "$state to masked" => [$initial, $mask, $initial, $state === 'populated' ? $stored : $empty];
+            yield "$state to replacement" => [$initial, $replacement, $replacement, $replacement];
+        }
+    }
+
+    private function assertSensitiveValues(array $expected, array $settings, string $context): void
+    {
+        $actual = array_intersect_key($settings, array_flip(Company::SENSITIVE_SETTINGS));
+        ksort($actual);
+        ksort($expected);
+        $this->assertSame($expected, $actual, $context);
+    }
+
+    #[DataProvider('sensitiveSettingsTransitions')]
+    public function testSensitiveSettingsTransitions(array $initial, array $submitted, array $local, array $company): void
+    {
+        foreach ($this->createSettingsRecords() as $resource => $record) {
+            $is_company = $resource === 'companies';
+            $base = $is_company
+                ? array_diff_key((array) CompanySettings::defaults(), array_flip(Company::SENSITIVE_SETTINGS))
+                : ['currency_id' => '1'];
+            $record->settings = (object) ($initial + $base);
+            $record->save();
+            $this->assertSensitiveValues($initial, (array) $record->fresh()->settings, "$resource initial values");
+            $expected = $is_company ? $company : $local;
+            $masked = array_map(static fn ($value) => in_array($value, [null, ''], true) ? $value : '**********', $expected);
+            $url = '/api/v1/'.$resource.'/'.$record->hashed_id;
+
+            $update = $this->putJson($url, ['settings' => $submitted + $base])->assertOk();
+            $this->assertSensitiveValues($masked, $update->json('data.settings'), "$resource update");
+            $this->assertSensitiveValues($expected, (array) $record->fresh()->settings, "$resource database");
+
+            $revealed = $is_company
+                ? $this->postJson($url.'/reveal_settings', [], ['X-API-PASSWORD' => 'company-scope-test'])
+                : $this->getJson($url.'/edit');
+            $this->assertSensitiveValues($expected, $revealed->assertOk()->json('data.settings'), "$resource authorized read");
+
+            $read = $this->getJson($url)->assertOk();
+            $this->assertSensitiveValues($is_company ? $masked : $expected, $read->json('data.settings'), "$resource show");
+
+            $list = $this->getJson('/api/v1/'.$resource)->assertOk();
+            $row = collect($list->json('data'))->firstWhere('id', $record->hashed_id);
+            $this->assertNotNull($row, "$resource list");
+            $this->assertSensitiveValues($masked, $row['settings'], "$resource list");
+            foreach ([$update, $list] as $response) {
+                $this->assertStringNotContainsString('original-secret-', $response->getContent());
+                $this->assertStringNotContainsString('replacement-secret-', $response->getContent());
+            }
+        }
+    }
+
+    public function testOnlyTheExactMaskPreservesSensitiveValues(): void
+    {
+        $values = [
+            'postmark_secret' => '********',
+            'mailgun_secret' => '*********',
+            'brevo_secret' => '***********',
+            'ses_access_key' => '0123456789',
+            'ses_secret_key' => '0',
+            'postmark_webhook_signing_key' => '**********suffix',
+            'mailgun_webhook_signing_key' => '**********',
+        ];
+
+        foreach ($this->createSettingsRecords() as $resource => $record) {
+            $settings = (array) $record->settings;
+            $settings['mailgun_webhook_signing_key'] = 'keep-'.$resource;
+            $record->settings = (object) $settings;
+            $record->save();
+            $input = $values + ['invoice_terms' => '**********', 'currency_id' => '1'] + $settings;
+            $url = '/api/v1/'.$resource.'/'.$record->hashed_id;
+            $response = $this->putJson($url, ['settings' => $input])->assertOk()
+                ->assertJsonPath('data.settings.invoice_terms', '**********');
+            $this->assertSensitiveValues(array_fill_keys(Company::SENSITIVE_SETTINGS, '**********'),
+                $response->json('data.settings'), "$resource masked values");
+            $expected = ['mailgun_webhook_signing_key' => 'keep-'.$resource] + $values;
+            $saved = $record->fresh()->settings;
+            $this->assertSensitiveValues($expected, (array) $saved, "$resource stored values");
+            $this->assertSame('**********', $saved->invoice_terms);
+        }
+    }
+
+    public function testRemovingLocalSecretsRestoresInheritanceWithoutCopyingCredentials(): void
+    {
+        ['companies' => $company, 'group_settings' => $group, 'clients' => $client] = $this->createSettingsRecords();
+        $client_url = '/api/v1/clients/'.$client->hashed_id;
+        $group_url = '/api/v1/group_settings/'.$group->hashed_id;
+        $this->putJson($group_url, ['settings' => ['postmark_secret' => 'from-group']])->assertOk();
+        $this->putJson($client_url, ['settings' => ['postmark_secret' => 'from-client']])->assertOk();
+        $this->assertSame('from-client', $client->fresh()->getSetting('postmark_secret'));
+
+        $this->putJson($client_url, ['settings' => ['currency_id' => '1']])->assertOk();
+        $this->assertSame('from-group', $client->fresh()->getSetting('postmark_secret'));
+        $this->getJson($client_url.'/edit')->assertOk()->assertJsonMissingPath('data.settings.postmark_secret');
+        $this->putJson($group_url, ['settings' => []])->assertOk();
+        $this->assertSame('company-mail-secret-0', $client->fresh()->getSetting('postmark_secret'));
+
+        foreach ([$group_url, $client_url] as $url) {
+            $this->putJson($url, ['settings' => ['postmark_secret' => Company::SETTINGS_MASK]])
+                ->assertOk()->assertJsonMissingPath('data.settings.postmark_secret');
+            $this->getJson($url.'/edit')->assertOk()->assertJsonMissingPath('data.settings.postmark_secret');
+        }
+        $this->assertObjectNotHasProperty('postmark_secret', $client->fresh()->settings);
+        $this->assertObjectNotHasProperty('postmark_secret', $group->fresh()->settings);
+
+        $this->putJson($group_url, ['settings' => ['postmark_secret' => 'new-group']])->assertOk();
+        $this->assertSame('new-group', $client->fresh()->getSetting('postmark_secret'));
+        $this->putJson($client_url, ['settings' => ['postmark_secret' => 'new-client']])->assertOk();
+        $this->assertSame('new-client', $client->fresh()->settings->postmark_secret);
+        $this->assertSame('new-group', $group->fresh()->settings->postmark_secret);
+        $this->assertSame('company-mail-secret-0', $company->fresh()->settings->postmark_secret);
+    }
+
+    public function testLocalSecretsRequireEditPermissionAndStayMaskedInListsAndIncludes(): void
+    {
+        ['clients' => $client, 'group_settings' => $group] = $this->createSettingsRecords(false);
+        CompanyUser::where('company_id', $this->companies[0]->id)->where('user_id', $this->user->id)
+            ->update(['permissions' => 'edit_client,view_group_setting']);
+
+        $this->getJson('/api/v1/group_settings')->assertOk()
+            ->assertJsonPath('data.0.settings.mailgun_secret', Company::SETTINGS_MASK);
+        $this->getJson('/api/v1/clients?include=group_settings')->assertOk()
+            ->assertJsonPath('data.0.settings.ses_secret_key', Company::SETTINGS_MASK)
+            ->assertJsonPath('data.0.group_settings.settings.mailgun_secret', Company::SETTINGS_MASK)
+            ->assertJsonMissingPath('data.0.settings.mailgun_secret');
+
+        $url = '/api/v1/clients/'.$client->hashed_id;
+        $this->getJson($url.'?include=group_settings')->assertOk()
+            ->assertJsonPath('data.settings.ses_secret_key', 'client-only')
+            ->assertJsonPath('data.group_settings.settings.mailgun_secret', Company::SETTINGS_MASK);
+        $this->getJson('/api/v1/group_settings/'.$group->hashed_id)->assertOk()
+            ->assertJsonPath('data.settings.mailgun_secret', Company::SETTINGS_MASK);
+        $this->getJson('/api/v1/group_settings/'.$group->hashed_id.'/edit')->assertUnauthorized();
+        $summary = $this->postJson($url.'/show_settings')->assertOk();
+        $this->assertContains(Company::SETTINGS_MASK, $summary->json('client_settings'));
+        $this->assertContains(Company::SETTINGS_MASK, $summary->json('group_settings'));
+        $this->assertStringNotContainsString('client-only', $summary->getContent());
+        $this->assertStringNotContainsString('group-only', $summary->getContent());
+
+        $this->putJson($url, ['settings' => ['mailgun_secret' => Company::SETTINGS_MASK]])->assertOk()
+            ->assertJsonMissingPath('data.settings.mailgun_secret')
+            ->assertJsonMissingPath('data.settings.ses_secret_key');
+    }
+
+    public function testLocalSettingsPreserveOnlySubmittedOverrides(): void
+    {
+        $this->createFixture();
+        $this->withHeaders(['X-API-SECRET' => config('ninja.api_secret'), 'X-API-TOKEN' => $this->tokens[0]]);
+
+        foreach (['clients', 'group_settings'] as $resource) {
+            $settings = [
+                'currency_id' => '1',
+                'postmark_secret' => Company::SETTINGS_MASK,
+                'mailgun_secret' => null,
+                'brevo_secret' => '',
+                'ses_secret_key' => 'created-secret',
+            ];
+            $created = $this->postJson('/api/v1/'.$resource, ['name' => 'Local settings', 'settings' => $settings])
+                ->assertOk()->assertJsonMissingPath('data.settings.postmark_secret')
+                ->assertJsonPath('data.settings.ses_secret_key', Company::SETTINGS_MASK);
+            $this->assertStringNotContainsString('created-secret', $created->getContent());
+            $url = '/api/v1/'.$resource.'/'.$created->json('data.id');
+            $this->assertSensitiveValues(['mailgun_secret' => null, 'brevo_secret' => '', 'ses_secret_key' => 'created-secret'],
+                $this->getJson($url.'/edit')->assertOk()->json('data.settings'), "$resource create");
+
+            foreach (Company::SENSITIVE_SETTINGS as $key) {
+                $settings[$key] = $resource.'-'.$key;
+            }
+            $masked = $this->putJson($url, ['settings' => $settings])->assertOk()->json('data.settings');
+            foreach (Company::SENSITIVE_SETTINGS as $key) {
+                $this->assertSame(Company::SETTINGS_MASK, $masked[$key]);
+            }
+            $this->putJson($url, ['settings' => $masked])->assertOk();
+            $saved = $this->getJson($url.'/edit')->assertOk();
+            foreach (Company::SENSITIVE_SETTINGS as $key) {
+                $saved->assertJsonPath("data.settings.$key", $settings[$key]);
+            }
+
+            unset($masked['postmark_secret']);
+            $masked['mailgun_secret'] = null;
+            $masked['brevo_secret'] = '';
+            $masked['ses_access_key'] = 'new-key-01';
+            $this->putJson($url, ['settings' => $masked])->assertOk()
+                ->assertJsonMissingPath('data.settings.postmark_secret')
+                ->assertJsonPath('data.settings.mailgun_secret', null)
+                ->assertJsonPath('data.settings.brevo_secret', '')
+                ->assertJsonPath('data.settings.ses_access_key', Company::SETTINGS_MASK);
+            $saved = $this->getJson($url)->assertOk()->json('data.settings');
+            $this->assertArrayNotHasKey('postmark_secret', $saved);
+            $this->assertArrayHasKey('mailgun_secret', $saved);
+            $this->assertNull($saved['mailgun_secret']);
+            $this->assertSame('', $saved['brevo_secret']);
+            $this->assertSame('new-key-01', $saved['ses_access_key']);
+            $this->assertSame($settings['ses_secret_key'], $saved['ses_secret_key']);
+            $this->assertSame($settings['postmark_webhook_signing_key'], $saved['postmark_webhook_signing_key']);
+            $this->assertSame($settings['mailgun_webhook_signing_key'], $saved['mailgun_webhook_signing_key']);
+        }
+    }
+
+    public function testViewOnlyUsersCannotRevealOrOverwriteLocalSecrets(): void
+    {
+        $records = $this->createSettingsRecords(false);
+        CompanyUser::where('company_id', $this->companies[0]->id)->where('user_id', $this->user->id)
+            ->update(['permissions' => 'view_client,view_group_setting']);
+
+        foreach (['clients' => 'ses_secret_key', 'group_settings' => 'mailgun_secret'] as $resource => $field) {
+            $record = $records[$resource];
+            $url = '/api/v1/'.$resource.'/'.$record->hashed_id;
+            $secret = $record->settings->{$field};
+            $read = $this->getJson($url)->assertOk()->assertJsonPath("data.settings.$field", Company::SETTINGS_MASK);
+            $this->assertStringNotContainsString($secret, $read->getContent());
+            $this->getJson($url.'/edit')->assertUnauthorized();
+            $this->putJson($url, ['settings' => [$field => 'unauthorized']])->assertUnauthorized();
+            $this->assertSame($secret, $record->fresh()->settings->{$field});
+        }
+    }
+
+    public function testLocalSecretsCannotBeAccessedThroughAnotherCompanyToken(): void
+    {
+        $records = $this->createSettingsRecords(false);
+        // The user is an administrator of company 1, but both records belong to company 0.
+        $this->withHeader('X-API-TOKEN', $this->tokens[1]);
+        foreach (['clients' => 'ses_secret_key', 'group_settings' => 'mailgun_secret'] as $resource => $field) {
+            $record = $records[$resource];
+            $url = '/api/v1/'.$resource.'/'.$record->hashed_id;
+            $secret = $record->settings->{$field};
+            // Clients use policy authorization. Group binding filters by company before authorization.
+            $status = $resource === 'clients' ? 401 : 400;
+            foreach ([
+                $this->getJson($url),
+                $this->getJson($url.'/edit'),
+                $this->putJson($url, ['settings' => [$field => 'wrong-company']]),
+            ] as $response) {
+                $response->assertStatus($status);
+                $this->assertStringNotContainsString($secret, $response->getContent());
+            }
+            $this->assertSame($secret, $record->fresh()->settings->{$field});
+        }
+    }
+
+    public function testCompanyRevealAndInvoiceIncludesNeverRevealLocalSecrets(): void
+    {
+        ['companies' => $company] = $this->createSettingsRecords();
+        $reveal = $this->postJson('/api/v1/companies/'.$company->hashed_id.'/reveal_settings?include=clients,groups',
+            [], ['X-API-PASSWORD' => 'company-scope-test'])->assertOk()
+            ->assertJsonPath('data.settings.postmark_secret', 'company-mail-secret-0')
+            ->assertJsonPath('data.clients.0.settings.ses_secret_key', Company::SETTINGS_MASK)
+            ->assertJsonPath('data.groups.0.settings.mailgun_secret', Company::SETTINGS_MASK);
+        $invoice = $this->getJson('/api/v1/invoices/'.$this->records[0]['invoice']->hashed_id.'?include=client.group_settings')
+            ->assertOk()->assertJsonPath('data.client.settings.ses_secret_key', Company::SETTINGS_MASK)
+            ->assertJsonPath('data.client.group_settings.settings.mailgun_secret', Company::SETTINGS_MASK);
+        foreach ([$reveal, $invoice] as $response) {
+            $this->assertStringNotContainsString('client-only', $response->getContent());
+            $this->assertStringNotContainsString('group-only', $response->getContent());
+        }
+    }
+
+    #[DataProvider('frontends')]
+    public function testLocalSecretsAreMaskedOnLoginAndRefresh(bool $is_react): void
+    {
+        $this->createSettingsRecords();
+        $this->withoutHeader('X-API-TOKEN');
+        $endpoint = $is_react ? 'refresh_react' : 'refresh';
+        $login = $this->requestBootstrap('login', $is_react)->assertOk();
+        $refresh = $this->requestBootstrap($endpoint, $is_react)->assertOk();
+        $delta = $this->requestBootstrap($endpoint, $is_react, ['updated_at' => now()->subDay()->timestamp])->assertOk();
+        foreach ([$login, $refresh, $delta] as $response) {
+            $active = collect($response->json('data'))->firstWhere('company.id', $this->companies[0]->hashed_id)['company'];
+            $this->assertSame(Company::SETTINGS_MASK, $active['groups'][0]['settings']['mailgun_secret']);
+            if ($response === $delta) {
+                $this->assertSame(Company::SETTINGS_MASK, $active['clients'][0]['settings']['ses_secret_key']);
+            } else {
+                $this->assertArrayNotHasKey('clients', $active);
+            }
+            foreach (['client-only', 'group-only', 'company-mail-secret-'] as $secret) {
+                $this->assertStringNotContainsString($secret, $response->getContent());
+            }
+        }
+    }
+
+    public function testJsonApiKeepsLocalSecretsOutOfListsAndIncludedResources(): void
+    {
+        $records = $this->createSettingsRecords();
+        foreach (['clients' => 'ses_secret_key', 'group_settings' => 'mailgun_secret'] as $resource => $field) {
+            $record = $records[$resource];
+            $url = '/api/v1/'.$resource;
+            $list = $this->getJson($url.'?serializer=json')->assertOk()
+                ->assertJsonPath("data.data.0.attributes.settings.$field", Company::SETTINGS_MASK);
+            $this->assertStringNotContainsString($record->settings->{$field}, $list->getContent());
+            foreach (['', '/edit'] as $suffix) {
+                $this->getJson($url.'/'.$record->hashed_id.$suffix.'?serializer=json')->assertOk()
+                    ->assertJsonPath("data.data.attributes.settings.$field", $record->settings->{$field});
+            }
+        }
+        $included = $this->getJson('/api/v1/clients/'.$records['clients']->hashed_id.'?serializer=json&include=group_settings')
+            ->assertOk()->assertJsonPath('data.data.attributes.settings.ses_secret_key', 'client-only');
+        $group = collect($included->json('data.included'))->firstWhere('id', $records['group_settings']->hashed_id);
+        $this->assertSame(Company::SETTINGS_MASK, $group['attributes']['settings']['mailgun_secret']);
+        $this->assertStringNotContainsString('group-only', $included->getContent());
     }
 
     public function testRevealRequiresAdminAccessToTheActiveCompany(): void

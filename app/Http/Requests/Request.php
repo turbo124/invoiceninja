@@ -12,6 +12,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Company;
 use App\Models\Tag;
 use App\Utils\Traits\MakesHash;
 use Carbon\Carbon;
@@ -54,6 +55,33 @@ class Request extends FormRequest
 
         return $this->file_validation;
 
+    }
+
+    public function withLocalSettings(array $stored = []): array
+    {
+        $input = $this->all();
+
+        foreach ($input['settings'] ?? [] as $key => $value) {
+            if (!in_array($key, Company::SENSITIVE_SETTINGS, true)) {
+                continue;
+            }
+
+            if ($value === Company::SETTINGS_MASK) {
+                if (array_key_exists($key, $stored)) {
+                    $input['settings'][$key] = $stored[$key];
+                } else {
+                    unset($input['settings'][$key]);
+                }
+            } elseif ($value === null && $this->isJson()) {
+                // ConvertEmptyStringsToNull loses the distinction between "" and null.
+                $raw ??= json_decode($this->getContent(), true)['settings'] ?? [];
+                if (($raw[$key] ?? null) === '') {
+                    $input['settings'][$key] = '';
+                }
+            }
+        }
+
+        return $input;
     }
 
     public function globalRules(array $rules): array

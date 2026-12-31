@@ -98,7 +98,7 @@ class GroupSettingController extends BaseController
 
         $group_setting = GroupSettingFactory::create($user->company()->id, $user->id);
 
-        $group_setting = $this->group_setting_repo->save($request->all(), $group_setting);
+        $group_setting = $this->group_setting_repo->save($request->withLocalSettings(), $group_setting);
 
         $this->uploadLogo($request->file('company_logo'), $group_setting->company, $group_setting);
 
@@ -143,7 +143,7 @@ class GroupSettingController extends BaseController
     {
         /** Need this to prevent settings from being overwritten */
         if (!$request->file('company_logo')) {
-            $group_setting = $this->group_setting_repo->save($request->all(), $group_setting);
+            $group_setting = $this->group_setting_repo->save($request->withLocalSettings((array) $group_setting->settings), $group_setting);
         }
 
         $this->uploadLogo($request->file('company_logo'), $group_setting->company, $group_setting);

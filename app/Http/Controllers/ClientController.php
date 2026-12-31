@@ -163,7 +163,7 @@ class ClientController extends BaseController
         /** @var ?\App\Models\User $user */
         $user = auth()->user();
 
-        $client = $this->client_repo->save($request->all(), $client);
+        $client = $this->client_repo->save($request->withLocalSettings((array) $client->settings), $client);
 
         $this->uploadLogo($request->file('company_logo'), $client->company, $client);
 
@@ -205,7 +205,7 @@ class ClientController extends BaseController
         /** @var \App\Models\User $user */
         $user = auth()->user();
 
-        $client = $this->client_repo->save($request->all(), ClientFactory::create($user->company()->id, $user->id));
+        $client = $this->client_repo->save($request->withLocalSettings(), ClientFactory::create($user->company()->id, $user->id));
 
         $client->load('contacts', 'primary_contact');
 

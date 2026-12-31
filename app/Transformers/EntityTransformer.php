@@ -12,6 +12,9 @@
 
 namespace App\Transformers;
 
+use App\DataMapper\Settings\SettingsData;
+use App\Models\Client;
+use App\Models\GroupSetting;
 use App\Models\User;
 use App\Utils\Traits\MakesHash;
 use League\Fractal\TransformerAbstract;
@@ -60,6 +63,22 @@ class EntityTransformer extends TransformerAbstract
     }
 
     protected function getDefaults($entity) {}
+
+    protected function transformLocalSettings(Client|GroupSetting $entity): object
+    {
+        $settings = (array) $entity->settings;
+        $parameter = $entity instanceof Client ? 'client' : 'group_setting';
+
+        // The editors also load records through the ordinary show endpoints.
+        if ($this->getCurrentScope()?->getParentScopes() === []
+            && request()->route($parameter) === $entity
+            && request()->routeIs('api.clients.show', 'api.clients.edit', 'api.group_settings.show', 'api.group_settings.edit')
+            && $this->user?->can('edit', $entity)) {
+            return (object) $settings;
+        }
+
+        return (object) SettingsData::maskSensitive($settings);
+    }
 
     /**
      * @return array<int, array{id: string, name: string, color: string|null}>
