@@ -28,6 +28,7 @@ use Illuminate\Routing\Redirector;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\View\Factory;
 use App\PaymentDrivers\Stripe\BankTransfer;
 use App\Services\ClientPortal\InstantPayment;
@@ -227,47 +228,70 @@ class PaymentController extends Controller
      */
     public function credit_response(Request $request)
     {
-        $payment_hash = PaymentHash::where('hash', $request->input('payment_hash'))->first();
+        $key = $request->validate(['payment_hash' => 'required|string|max:255'])['payment_hash'];
 
-        /* Hydrate the $payment */
-        if ($payment_hash->payment()->exists()) {
-            $payment = $payment_hash->payment;
-        } else {
-            $payment = PaymentFactory::create($payment_hash->fee_invoice->company_id, $payment_hash->fee_invoice->user_id);
-            $payment->client_id = $payment_hash->fee_invoice->client_id;
+        [$hash, $payment, $link, $unpaid] = DB::transaction(function () use ($key) {
+            $hash = PaymentHash::where('hash', $key)->lockForUpdate()->firstOrFail();
+            abort_if($hash->payment_id !== null, 409);
+            abort_if($hash->credits_total() <= 0, 403);
 
+            $contact = auth('contact')->user();
+            $items = $hash->data->invoices ?? null;
+            abort_unless(is_array($items) && $items, 422);
+
+            $orders = Invoice::whereIn('id', $this->transformKeys(array_column($items, 'invoice_id')))
+                ->where('company_id', $contact->company_id)->where('client_id', $contact->client_id)
+                ->where('is_deleted', false)->orderBy('id')->lockForUpdate()->get();
+
+            $invoice = $orders->find($hash->fee_invoice_id);
+            abort_unless($invoice && $orders->count() === count($items), 404);
+            abort_if($orders->contains(fn ($order) => !$order->isPayable()), 409);
+
+            $link = null;
+            if (property_exists($hash->data, 'billing_context')) {
+                $ctx = $hash->data->billing_context;
+                abort_unless($orders->count() === 1 && $invoice->subscription_id
+                    && ($ctx->invoice_id ?? null) === $invoice->hashed_id
+                    && ($ctx->client_id ?? null) === $this->encodePrimaryKey($contact->client_id)
+                    && ($ctx->subscription_id ?? null) === $this->encodePrimaryKey($invoice->subscription_id), 422);
+                $link = \App\Models\Subscription::where('company_id', $contact->company_id)
+                    ->where('is_deleted', false)->findOrFail($invoice->subscription_id);
+            }
+
+            $client = $invoice->client;
+            abort_unless(in_array($client->getSetting('use_credits_payment'), ['option', 'always'], true)
+                && $client->service()->getCreditBalance() > 0, 403);
+
+            $payment = PaymentFactory::create($invoice->company_id, $invoice->user_id, $client->id);
+            $payment->currency_id = $client->getSetting('currency_id');
+            $payment->type_id = PaymentType::CREDIT;
             $payment->saveQuietly();
-            $payment->currency_id = $payment->client->getSetting('currency_id');
-            $payment->saveQuietly();
+            $hash->payment_id = $payment->id;
+            $hash->save();
 
-            $payment_hash->payment_id = $payment->id;
-            $payment_hash->save();
-        }
-        $payment->type_id = PaymentType::CREDIT;
-        $payment = $payment->service()->applyCredits($payment_hash)->save();
+            $payment = $payment->service()->applyCredits($hash)->save();
+            abort_unless($payment->status_id == Payment::STATUS_COMPLETED
+                && $payment->invoices()->wherePivotNull('deleted_at')->wherePivot('amount', '>', 0)->exists(), 409);
 
-        /** @var \Illuminate\Database\Eloquent\Collection<\App\Models\Invoice> $invoices */
-        $invoices = Invoice::query()->whereIn('id', $this->transformKeys(array_column($payment_hash->invoices(), 'invoice_id')));
+            foreach ($orders as $order) {
+                $order->refresh();
+                $order->is_proforma = false;
+                $order->saveQuietly();
+            }
 
-        $invoices->each(function ($invoice) {
-            /** @var \App\Models\Invoice $invoice **/
-            $invoice->is_proforma = false;
-            $invoice->saveQuietly();
+            return [$hash, $payment, $link, $orders->first(fn ($order) =>
+                $order->status_id != Invoice::STATUS_PAID || $order->balance != 0
+            )];
         });
 
         event('eloquent.created: App\Models\Payment', $payment);
 
-        if ($invoices->sum('balance') > 0) {
-            /** @var \App\Models\Invoice $invoice **/
-            $invoice = $invoices->first();
-
-            return redirect()->route('client.invoice.show', ['invoice' => $invoice->hashed_id, 'hash' => $request->input('hash')]);
+        if ($unpaid) {
+            return redirect()->route('client.invoice.show', ['invoice' => $unpaid->hashed_id, 'hash' => $request->input('hash')]);
         }
 
-        if (property_exists($payment_hash->data, 'billing_context')) {
-            $billing_subscription = \App\Models\Subscription::find($this->decodePrimaryKey($payment_hash->data->billing_context->subscription_id));
-            /** @var \App\Models\Subscription $billing_subscription */
-            return (new SubscriptionService($billing_subscription))->completePurchase($payment_hash);
+        if ($link) {
+            return (new SubscriptionService($link))->completePurchase($hash);
         }
 
         return redirect()->route('client.payments.show', ['payment' => $this->encodePrimaryKey($payment->id)]);
