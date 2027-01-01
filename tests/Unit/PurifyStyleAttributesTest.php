@@ -28,6 +28,37 @@ class PurifyStyleAttributesTest extends TestCase
         ];
     }
 
+    public function test_svg_styles_are_removed_at_any_depth_without_affecting_html_styles_or_svg_shapes(): void
+    {
+        config(['ninja.disable_purify_html' => false]);
+
+        $html = '<svg><style><img alt="svg-marker"></style>'
+            . '<defs><g><StYlE>.inside { fill: red; }</StYlE></g></defs>'
+            . '<path fill="green" d="M0 0h1v1z" style="stroke: blue"/></svg>'
+            . '<style media="print">.invoice { color: blue; }</style>';
+
+        $outputs = [
+            Purify::clean($html),
+            Purify::clean($html, true),
+            Purify::cleanUntrustedDocument($html),
+            Purify::cleanEmailHtml($html),
+        ];
+
+        foreach ($outputs as $clean) {
+            $this->assertStringNotContainsString('svg-marker', $clean);
+            $this->assertStringNotContainsString('.inside', $clean);
+            $this->assertSame(1, substr_count($clean, '<style'));
+            $this->assertStringContainsString('<style media="print">.invoice { color: blue; }</style>', $clean);
+            $this->assertStringContainsString('<svg>', $clean);
+            $this->assertStringContainsString('<path fill="green" d="M0 0h1v1z" style="stroke: blue"', $clean);
+
+            if (class_exists(\Dom\HTMLDocument::class)) {
+                $document = \Dom\HTMLDocument::createFromString($clean, LIBXML_NOERROR);
+                $this->assertNull($document->querySelector('svg style, img'));
+            }
+        }
+    }
+
     public function test_native_design_style_identifiers_are_preserved(): void
     {
         config(['ninja.disable_purify_html' => false]);

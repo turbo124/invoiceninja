@@ -307,24 +307,6 @@ class Purify
         return implode('', $kept);
     }
 
-    private static array $dangerous_svg_elements = [
-        'script',
-        'handler',
-        'foreignObject',
-        'annotation-xml',
-        'color-profile',
-        'style',  // or carefully sanitize if needed
-        'onload',
-        'onerror',
-        'onunload',
-        'onabort',
-    ];
-
-    private static function isDangerousSvgElement(string $tagName): bool
-    {
-        return in_array(strtolower($tagName), self::$dangerous_svg_elements);
-    }
-
     /**
      * Reject host strings that signal SSRF intent without DNS resolution.
      *
@@ -471,7 +453,7 @@ class Purify
         $imageFetcher = $inline_pdf_images ? new ImageFetcher() : null;
 
         // Function to recursively check nodes
-        $cleanNodes = function ($node) use (&$cleanNodes, $imageFetcher, $allow_email_uris) {
+        $cleanNodes = function ($node, bool $insideSvg = false) use (&$cleanNodes, $imageFetcher, $allow_email_uris) {
 
             $allowed_elements = self::$allowed_elements;
             $allowed_attributes = self::$allowed_attributes;
@@ -479,6 +461,14 @@ class Purify
             if (!$node) {
                 return;
             }
+
+            // Browsers can parse SVG style content as markup where libxml sees only text.
+            $tagName = $node instanceof \DOMElement ? strtolower($node->tagName) : null;
+            if ($insideSvg && $tagName === 'style') {
+                $node->parentNode->removeChild($node);
+                return;
+            }
+            $insideSvg = $insideSvg || $tagName === 'svg';
 
             // Store children in array first to avoid modification during iteration
             $children = [];
@@ -490,13 +480,13 @@ class Purify
 
             // Process each child
             foreach ($children as $child) {
-                $cleanNodes($child);
+                $cleanNodes($child, $insideSvg);
             }
 
             // Only process element nodes
             if ($node instanceof \DOMElement) {
                 // Remove element if not in allowed list
-                if (!in_array(strtolower($node->tagName), $allowed_elements)) {
+                if (!in_array($tagName, $allowed_elements)) {
                     if ($node->parentNode) {
                         $node->parentNode->removeChild($node);
                     }
@@ -519,7 +509,7 @@ class Purify
                 }
 
                 // Style blocks must also pass through the attribute allowlist below.
-                if (strtolower($node->tagName) === 'style') {
+                if ($tagName === 'style') {
                     $node->textContent = self::sanitizeStyleBlockContent($node->textContent);
                 }
 
@@ -528,7 +518,7 @@ class Purify
                     $attr_name = strtolower($name);
 
                     // Preserve stylesheet scope for PDF designs; portal styles use a stricter second pass.
-                    if (strtolower($node->tagName) === 'style'
+                    if ($tagName === 'style'
                         && ($attr_name === 'media' || ($attr_name === 'type' && strtolower($value) === 'text/css'))) {
                         $node->setAttribute($name, $value);
                         continue;
