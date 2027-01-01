@@ -249,6 +249,8 @@
                             @enderror
                         </label>
 
+                        @include('billing-portal.v3.authentication.new-client-code')
+
                         @if($steps['existing_user'])
                             <label for="password" class="block mt-2">
                                 <span class="input-label">{{ ctrans('texts.password') }}</span>

@@ -19,7 +19,7 @@
                                 @endif
                             </label>
 
-                            @if($field['required'])
+                            @if($field['required'] || $field['key'] === 'email')
                                 <section class="text-red-400 ml-1 text-sm">*</section>
                             @endif
                         </section>
@@ -29,6 +29,7 @@
                                 id="{{ $field['key'] }}"
                                 class="input w-full"
                                 type="email"
+                                required
                                 name="{{ $field['key'] }}"
                                 value="{{ old($field['key'], $this->email ?? '') }}"
                             />

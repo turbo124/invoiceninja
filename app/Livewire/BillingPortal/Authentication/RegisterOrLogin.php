@@ -34,7 +34,7 @@ class RegisterOrLogin extends Component
 
     public array $context;
 
-    public ?string $email;
+    public ?string $email = null;
 
     public ?string $password;
 
@@ -62,11 +62,12 @@ class RegisterOrLogin extends Component
 
     public function initial()
     {
-        $this->validateOnly('email', ['email' => 'required|bail|email:rfc']);
+        $this->validateOnly('email', ['email' => ClientContact::PORTAL_EMAIL_RULES]);
 
+        $source = $this->accountContact();
         $this->state['initial_completed'] = true;
 
-        if ($this->accountContact()) {
+        if ($source) {
             $this->companyContact() && !$this->state['otp']
                 ? $this->withPassword()
                 : $this->withOtp();
@@ -193,14 +194,12 @@ class RegisterOrLogin extends Component
         $rules = $service->rules();
         $data = Validator::make($data, $rules)->validate();
 
-        if (!$this->createAllowed($data['email'] ?? $this->email)) {
+        $data['email'] ??= $this->email;
+        if (!$this->createAllowed($data['email'])) {
             return;
         }
 
-        $client = $service->createClient($data);
-        $contact = $service->createClientContact($data, $client);
-
-        $this->completeLogin($contact);
+        $this->completeLogin($service->register($data));
     }
 
     public function registerForm()
@@ -227,7 +226,7 @@ class RegisterOrLogin extends Component
 
         $mappings = ClientRegisterService::mappings();
 
-        collect($first_gateway->driver()->getClientRequiredFields() ?? [])
+        collect($first_gateway?->driver()->getClientRequiredFields() ?? [])
             ->each(function ($field) use ($mappings) {
                 $mapping = $mappings[$field['name']] ?? null;
 
@@ -270,10 +269,7 @@ class RegisterOrLogin extends Component
             additional: $this->additional_fields,
         );
 
-        $client = $service->createClient([]);
-        $contact = $service->createClientContact(['email' => $this->email], $client);
-
-        $this->completeLogin($contact);
+        $this->completeLogin($service->register(['email' => $this->email]));
     }
 
     private function createAllowed(?string $email = null): bool
@@ -316,12 +312,7 @@ class RegisterOrLogin extends Component
             return null;
         }
 
-        return ClientContact::query()
-            ->where('email', $this->email)
-            ->whereHas('company', function ($query) {
-                $query->where('companies.account_id', $this->subscription()->company->account_id);
-            })
-            ->first();
+        return app(CheckoutOtp::class)->registrationContact($this->subscription(), $this->email);
     }
 
     private function proofBinding(ClientContact $source): array

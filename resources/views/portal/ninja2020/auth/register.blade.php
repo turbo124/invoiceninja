@@ -28,8 +28,7 @@
                 @csrf
 
                 <div class="grid grid-cols-12 gap-4 mt-10">
-                    @if($register_company->client_registration_fields)
-                    @foreach($register_company->client_registration_fields as $field)
+                    @foreach($registration_fields as $field)
                         @if(isset($field['visible']) && $field['visible'])
                             <div class="col-span-12 md:col-span-6">
                                 <section class="flex items-center">
@@ -53,6 +52,7 @@
                                         id="{{ $field['key'] }}"
                                         class="input w-full"
                                         type="email"
+                                        required
                                         name="{{ $field['key'] }}"
                                         value="{{ old($field['key']) }}"
                                          />
@@ -132,7 +132,6 @@
                             @endif
                         @endif
                     @endforeach
-                    @endif
                 </div>
 
                 <div class="flex justify-between items-center mt-8">

@@ -59,6 +59,8 @@ class ContactRegisterController extends Controller
         $data = [
             'formed_disabled' => $company->account->isFreeHostedClient(),
             'register_company' => $company,
+            'registration_fields' => collect($company->client_registration_fields)->keyBy('key')
+                ->put('email', ['key' => 'email', 'visible' => true, 'required' => true]),
             'account' => $company->account,
             'submitsForm' => false,
             'show_turnstile' => $show_turnstile,
@@ -83,8 +85,7 @@ class ContactRegisterController extends Controller
             company: $request->company(),
         );
 
-        $client = $service->createClient($request->all());
-        $client_contact = $service->createClientContact($request->all(), $client);
+        $client_contact = $service->register($request->all());
 
         Auth::guard('contact')->loginUsingId($client_contact->id, true);
 

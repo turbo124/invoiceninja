@@ -48,7 +48,7 @@ class RegisterRequest extends FormRequest
 
         $customKeys = ['custom_value1', 'custom_value2', 'custom_value3', 'custom_value4'];
 
-        foreach ($company->client_registration_fields as $field) {
+        foreach ($company->client_registration_fields ?? [] as $field) {
             if ($field['visible'] ?? true) {
                 if (in_array($field['key'], $customKeys)) {
                     $rules[$field['key']] = $customRules[$field['key']]
@@ -61,9 +61,7 @@ class RegisterRequest extends FormRequest
 
         // Company switching matches contacts by email across the account.
         $rules['email'] = [
-            ...($rules['email'] ?? ['sometimes']),
-            'email:rfc',
-            'max:191',
+            ...ClientContact::PORTAL_EMAIL_RULES,
             ClientContact::uniqueEmailForAccount($company->account_id),
         ];
 

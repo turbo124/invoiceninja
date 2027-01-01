@@ -19,7 +19,6 @@ use App\Models\ClientContact;
 use App\Models\Company;
 use App\Utils\Traits\GeneratesCounter;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rule;
 
 class ClientRegisterService
 {
@@ -34,7 +33,7 @@ class ClientRegisterService
     {
         $rules = [];
 
-        foreach ($this->company->client_registration_fields as $field) {
+        foreach (array_merge($this->company->client_registration_fields ?? [], $this->additional) as $field) {
             if ($field['visible'] ?? true) {
                 $rules[$field['key']] = $field['required'] ? ['bail', 'required'] : ['sometimes'];
             }
@@ -42,7 +41,8 @@ class ClientRegisterService
 
         foreach ($rules as $field => $properties) {
             if ($field == 'email') {
-                $rules[$field] = array_merge($rules[$field], ['email:rfc', 'max:191', Rule::unique('client_contacts')->where('company_id', $this->company->id)]);
+                // The component decides whether an existing contact can log in.
+                $rules[$field] = ClientContact::PORTAL_EMAIL_RULES;
             }
 
             if ($field == 'current_password' || $field == 'password') {
@@ -54,16 +54,10 @@ class ClientRegisterService
         //     $rules['terms'] = ['required'];
         // }
 
-        foreach ($this->additional as $field) {
-            if ($field['visible'] ?? true) {
-                $rules[$field['key']] = $field['required'] ? ['bail', 'required'] : ['sometimes'];
-            }
-        }
-
         return $rules;
     }
 
-    public function createClient(array $data): Client
+    private function createClient(array $data): Client
     {
         $client = ClientFactory::create($this->company->id, $this->company->owner()->id);
 
@@ -85,8 +79,12 @@ class ClientRegisterService
         return $client;
     }
 
-    public function createClientContact(array $data, Client $client): ClientContact
+    public function register(array $data): ClientContact
     {
+        // Registration fields are configurable, but a portal login always needs an email.
+        validator($data, ['email' => ClientContact::PORTAL_EMAIL_RULES])->validate();
+
+        $client = $this->createClient($data);
         $client_contact = ClientContactFactory::create($this->company->id, $this->company->owner()->id);
         $client_contact->fill($data);
 

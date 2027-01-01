@@ -115,6 +115,7 @@ class BillingPortalPurchasev2 extends Component
      *
      * @var array
      */
+    #[Locked]
     public $request_data = [];
 
     /**
@@ -211,7 +212,10 @@ class BillingPortalPurchasev2 extends Component
             $this->authenticated = true;
             $this->payment_started = true;
         } else {
-            $this->email = $this->request_data['email'] ?? $this->email;
+            $prefill = $this->request_data['email'] ?? null;
+            if (is_string($prefill)) {
+                $this->email = $prefill;
+            }
             $this->bundle = collect();
         }
 
@@ -795,7 +799,7 @@ class BillingPortalPurchasev2 extends Component
             });
 
             if ($record) {
-                $data['settings']['language_id'] = (string) $record->id;
+                $data['settings']->language_id = (string) $record->id;
             }
         }
 

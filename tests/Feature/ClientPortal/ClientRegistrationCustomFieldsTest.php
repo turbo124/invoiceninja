@@ -227,6 +227,32 @@ class ClientRegistrationCustomFieldsTest extends TestCase
         $response->assertSessionHasErrors('custom_value1');
     }
 
+    #[TestWith([null])]
+    #[TestWith([[]])]
+    #[TestWith([[['key' => 'email', 'visible' => false, 'required' => false]]])]
+    #[TestWith([[['key' => 'email', 'visible' => true, 'required' => false]]])]
+    public function testRegistrationAlwaysCollectsAndRequiresEmail(?array $fields): void
+    {
+        $this->company->update(['client_registration_fields' => $fields]);
+        $url = route('client.register', $this->company->company_key);
+        $response = $this->get($url)->assertOk();
+        $this->assertSame(1, substr_count($response->getContent(), 'name="email"'));
+
+        $payload = $this->validPayload();
+        unset($payload['email']);
+        $this->post($url, $payload)->assertSessionHasErrors('email');
+
+        $this->assertGuest('contact');
+        $this->assertDatabaseMissing('clients', ['company_id' => $this->company->id]);
+        $this->assertDatabaseMissing('client_contacts', ['company_id' => $this->company->id]);
+
+        $this->post($url, ['company_key' => $this->company->company_key, 'email' => 'buyer@example.test'])
+            ->assertRedirect(route('client.dashboard'));
+        $contact = auth('contact')->user()->fresh();
+        $this->assertSame('buyer@example.test', $contact->email);
+        $this->assertTrue((bool) $contact->is_primary);
+    }
+
     #[TestWith([true])]
     #[TestWith([false])]
     public function testRegistrationRejectsAnEmailUsedByAnotherCompanyOnTheSameAccount(bool $emailVisible): void

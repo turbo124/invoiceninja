@@ -55,6 +55,12 @@ class RouteServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
+
+        
+            if (Ninja::isSelfHost()) {
+                return Limit::none();
+            }
+
             return [
                 Limit::perMinute(4)->by($request->ip()),
                 Limit::perMinute(4)->by($request->email ?? ''),

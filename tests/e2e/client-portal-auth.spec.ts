@@ -161,7 +161,15 @@ test.describe('Client portal authentication', () => {
     }) => {
         test.setTimeout(90_000);
 
-        const company = await companyGuard.update({ client_can_register: true });
+        const company = await companyGuard.update({
+            client_can_register: true,
+            client_registration_fields: [
+                { key: 'first_name', required: true, visible: true },
+                { key: 'last_name', required: true, visible: true },
+                { key: 'email', required: true, visible: true },
+                { key: 'password', required: true, visible: true },
+            ],
+        });
         const marker = uniqueName('self-register');
         const email = `${marker}@example.test`;
 
@@ -173,21 +181,11 @@ test.describe('Client portal authentication', () => {
             test.skip(true, 'Cloudflare Turnstile widget is present on registration');
         }
 
-        if (await page.locator('#first_name').isVisible().catch(() => false)) {
-            await page.locator('#first_name').fill('Self');
-        }
-        if (await page.locator('#last_name').isVisible().catch(() => false)) {
-            await page.locator('#last_name').fill('Register');
-        }
-        if (await page.locator('#name').isVisible().catch(() => false)) {
-            await page.locator('#name').fill(`${marker}-co`);
-        }
-        if (await page.locator('#email').isVisible().catch(() => false)) {
-            await page.locator('#email').fill(email);
-        }
-        if (await page.locator('#password').isVisible().catch(() => false)) {
-            await page.locator('#password').fill('PortalRegister123!');
-        }
+        await page.locator('#first_name').fill('Self');
+        await page.locator('#last_name').fill('Register');
+        await page.locator('#email').fill(email);
+        await page.locator('#password').fill('PortalRegister123!');
+        await page.locator('#password_confirmation').fill('PortalRegister123!');
 
         await page.locator('#register-form button.button-primary').click();
 

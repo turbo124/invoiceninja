@@ -3,6 +3,8 @@
 namespace Tests\Feature\ClientPortal;
 
 use App\DataMapper\FeesAndLimits;
+use App\Jobs\Mail\NinjaMailerJob;
+use App\Livewire\BillingPortal\Authentication\Register;
 use App\Livewire\BillingPortal\RFF;
 use App\Livewire\BillingPortalPurchase;
 use App\Livewire\BillingPortalPurchasev2;
@@ -19,10 +21,12 @@ use App\Models\GatewayType;
 use App\Models\Product;
 use App\Models\Subscription;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\MockAccountData;
 use Tests\TestCase;
 
@@ -181,7 +185,7 @@ class CheckoutContactEmailTest extends TestCase
         ];
     }
 
-    private function subscriptionForm(string $component, string $parameter): Testable
+    private function purchaseForm(string $component, string $parameter, array $requestData = []): Testable
     {
         $this->createPayPalGateway();
         $attributes = ['company_id' => $this->company->id, 'user_id' => $this->user->id, 'price' => 35];
@@ -192,12 +196,254 @@ class CheckoutContactEmailTest extends TestCase
             'promo_discount' => 0,
             'webhook_configuration' => [],
         ]);
-        $form = Livewire::test($component, [
+
+        return Livewire::test($component, [
             $parameter => $subscription->id,
             'db' => $this->company->db,
             'hash' => 'test',
-            'request_data' => [],
+            'request_data' => $requestData,
         ]);
+    }
+
+    private function guestForm(string $component, string $parameter, string $email, array $prefill = []): Testable
+    {
+        auth('contact')->logout();
+        Bus::fake([NinjaMailerJob::class]);
+
+        $form = $this->purchaseForm($component, $parameter, [
+            'email' => $email,
+            'first_name' => 'Mae',
+            'city' => 'Seattle',
+        ] + $prefill)->assertSet('email', $email)
+            ->assertSeeHtml('wire:model="email"');
+
+        Bus::assertNotDispatched(NinjaMailerJob::class);
+
+        return $form;
+    }
+
+    private function submitGuestEmail(Testable $form, string $component): Testable
+    {
+        if ($component === BillingPortalPurchase::class) {
+            return $form->call('authenticate');
+        }
+
+        $form->call('handleEmail')->assertHasNoErrors()->assertDontSeeHtml('wire:model="email"');
+        $mail = Bus::dispatched(NinjaMailerJob::class)->sole()->nmo;
+        $this->assertSame($form->get('email'), $mail->to_user->email);
+        $this->assertGuest('contact');
+
+        return $form->call('handleLogin', $mail->mailable->code);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testGuestCannotClearThePrefilledEmailAndCreateAContact(string $component, string $parameter): void
+    {
+        $form = $this->guestForm($component, $parameter, 'guest@example.test');
+        $clients = Client::count();
+        $contacts = ClientContact::count();
+
+        $form->set('email', '')->call($component === BillingPortalPurchase::class ? 'authenticate' : 'handleEmail')
+            ->assertHasErrors(['email' => 'required']);
+
+        Bus::assertNotDispatched(NinjaMailerJob::class);
+        $this->assertGuest('contact');
+        $this->assertSame($clients, Client::count());
+        $this->assertSame($contacts, ClientContact::count());
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testGuestCanEditPrefilledEmailBeforeCreation(string $component, string $parameter): void
+    {
+        $form = $this->guestForm($component, $parameter, $this->contact->email, [
+            'locale' => 'fr', 'currency_id' => '3',
+        ]);
+        $form->set('email', 'buyer@merchant.invalid')->assertSet('email', 'buyer@merchant.invalid');
+
+        $this->submitGuestEmail($form, $component)->assertHasNoErrors();
+
+        $this->assertAuthenticated('contact');
+        $contact = auth('contact')->user();
+        $this->assertSame('buyer@merchant.invalid', $contact->email);
+        $this->assertSame('Mae', $contact->first_name);
+        $this->assertSame('Seattle', $contact->client->city);
+        $this->assertSame('4', (string) $contact->client->settings->language_id);
+        $this->assertSame('3', (string) $contact->client->settings->currency_id);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testSignedInContactIgnoresEmailPrefill(string $component, string $parameter): void
+    {
+        $form = $this->purchaseForm($component, $parameter, ['email' => 'other@merchant.invalid']);
+
+        $this->assertAuthenticatedAs($this->contact, 'contact');
+        $this->assertNotSame('other@merchant.invalid', $form->get('email'));
+        $this->assertSame($this->contact->email, $this->contact->fresh()->email);
+    }
+
+    public function testV1ChangingTheEmailRestartsVerification(): void
+    {
+        $company = Company::factory()->create(['account_id' => $this->company->account_id]);
+        $this->createOtherContact('first@merchant.invalid', $company);
+        $this->createOtherContact('second@merchant.invalid', $company);
+        $form = $this->guestForm(BillingPortalPurchase::class, 'subscription', 'first@merchant.invalid');
+        $form->call('authenticate')->assertHasNoErrors();
+        $first = Bus::dispatched(NinjaMailerJob::class)->sole()->nmo;
+
+        $form->set('registrationCode', $first->mailable->code)
+            ->set('email', 'second@merchant.invalid')
+            ->assertSet('registrationChallenge', null)
+            ->assertSet('registrationCode', null)
+            ->call('authenticate')->assertHasNoErrors();
+
+        $this->assertGuest('contact');
+        Bus::assertDispatchedTimes(NinjaMailerJob::class, 2);
+        $second = Bus::dispatched(NinjaMailerJob::class)->last()->nmo;
+        $this->assertSame('second@merchant.invalid', $second->to_user->email);
+        $form->set('registrationCode', $second->mailable->code)->call('authenticate')->assertHasNoErrors();
+        $this->assertSame('second@merchant.invalid', auth('contact')->user()->email);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testGuestCreationVerifiesAccountEmail(string $component, string $parameter): void
+    {
+        $email = 'other@merchant.invalid';
+        $this->createOtherContact($email, Company::factory()->create(['account_id' => $this->company->account_id]));
+        $form = $this->guestForm($component, $parameter, $email);
+        $before = $this->company->clients()->count();
+        $v1 = $component === BillingPortalPurchase::class;
+
+        $form->call($v1 ? 'authenticate' : 'handleEmail')->assertHasNoErrors();
+        $this->assertGuest('contact');
+        $this->assertSame($before, $this->company->clients()->count());
+        $this->assertDatabaseMissing('client_contacts', ['company_id' => $this->company->id, 'email' => $email]);
+        $mail = Bus::dispatched(NinjaMailerJob::class)->sole()->nmo;
+        $this->assertSame($email, $mail->to_user->email);
+
+        $verify = fn ($code) => $v1
+            ? $form->set('registrationCode', $code)->call('authenticate')
+            : $form->call('handleLogin', $code);
+
+        $verify('000000')->assertHasErrors('checkout');
+        $this->assertGuest('contact');
+        $verify($mail->mailable->code)->assertHasNoErrors();
+        $this->assertSame($before + 1, $this->company->clients()->count());
+        $this->assertAuthenticated('contact');
+        $this->assertSame($email, auth('contact')->user()->email);
+        $this->assertSame($this->company->id, auth('contact')->user()->company_id);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testGuestCanKeepPrefillUsedOnlyByUnrelatedAccount(string $component, string $parameter): void
+    {
+        $email = 'external@merchant.invalid';
+        $this->createOtherContact($email, Company::factory()->create(['account_id' => Account::factory()]));
+        $form = $this->guestForm($component, $parameter, $email);
+
+        $this->submitGuestEmail($form, $component)->assertHasNoErrors();
+        $this->assertAuthenticated('contact');
+        $this->assertSame($email, auth('contact')->user()->email);
+        $this->assertSame($this->company->id, auth('contact')->user()->company_id);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testPrefilledCompanyContactUsesExistingLogin(string $component, string $parameter): void
+    {
+        $form = $this->guestForm($component, $parameter, $this->contact->email);
+        $before = $this->company->clients()->count();
+
+        $this->submitGuestEmail($form, $component)->assertHasNoErrors();
+        if ($component === BillingPortalPurchase::class) {
+            $form->assertSet('steps.existing_user', true);
+            $this->assertGuest('contact');
+            $form->set('password', 'password')->call('authenticate')->assertHasNoErrors();
+        }
+
+        $this->assertAuthenticatedAs($this->contact, 'contact');
+        $this->assertSame($before, $this->company->clients()->count());
+    }
+
+    public function testV2ResetDoesNotRestorePrefill(): void
+    {
+        $form = $this->guestForm(BillingPortalPurchasev2::class, 'subscription_id', 'buyer@merchant.invalid');
+        $form->call('handleEmail')
+            ->call('resetEmail')
+            ->assertSet('email', null)
+            ->assertSeeHtml('wire:model="email"')
+            ->assertSet('otpChallenge', null);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testRegistrationOnlyRequiresCodeForSibling(bool $showForm): void
+    {
+        auth('contact')->logout();
+        Bus::fake([NinjaMailerJob::class]);
+
+        $email = 'sibling@merchant.invalid';
+        $this->createOtherContact($email, Company::factory()->create(['account_id' => $this->company->account_id]));
+        $this->company->update(['client_registration_fields' => $showForm
+            ? [['key' => 'email', 'visible' => true, 'required' => true]]
+            : [],
+        ]);
+        $this->createPayPalGateway()->update(['require_billing_address' => false, 'require_shipping_address' => false]);
+        $sub = Subscription::factory()->create(['company_id' => $this->company->id, 'user_id' => $this->user->id]);
+        $form = Livewire::test(Register::class, [
+            'subscription_id' => $sub->hashed_id,
+            'context' => [],
+        ])->set('email', $showForm ? 'new@merchant.invalid' : $email);
+
+        if ($showForm) {
+            $form->call('initial')->assertSet('state.register_form', true);
+        }
+
+        $submit = fn () => $showForm
+            ? $form->call('register', ['email' => $email, 'first_name' => 'Mae', 'last_name' => 'Test'])
+            : $form->call('initial');
+
+        $count = $this->company->clients()->count();
+        $submit()->assertHasNoErrors()->assertSeeHtml('wire:model="registrationCode"');
+        $this->assertGuest('contact');
+        $this->assertSame($count, $this->company->clients()->count());
+        $mail = Bus::dispatched(NinjaMailerJob::class)->sole()->nmo;
+        $this->assertSame($email, $mail->to_user->email);
+
+        $form->set('registrationCode', '000000');
+        $submit()->assertHasErrors('checkout');
+        $this->assertGuest('contact');
+        $this->assertSame($count, $this->company->clients()->count());
+
+        $form->set('registrationCode', $mail->mailable->code);
+        $submit()->assertHasNoErrors()->assertDispatched('purchase.next');
+        $this->assertSame($this->company->id, auth('contact')->user()->company_id);
+        $this->assertSame($email, auth('contact')->user()->email);
+    }
+
+    #[DataProvider('subscriptionForms')]
+    public function testGuestCreationReservesRestorableEmails(string $component, string $parameter): void
+    {
+        $email = $this->contact->email;
+        $form = $this->guestForm($component, $parameter, $email);
+        $this->contact->delete();
+        $form->call($component === BillingPortalPurchase::class ? 'authenticate' : 'handleEmail')
+            ->assertHasErrors('email');
+        Bus::assertNotDispatched(NinjaMailerJob::class);
+        $this->assertGuest('contact');
+    }
+
+    public function testV2EmailMustMatchRecipient(): void
+    {
+        $form = $this->guestForm(BillingPortalPurchasev2::class, 'subscription_id', 'first@merchant.invalid');
+        $form->call('handleEmail');
+        $code = Bus::dispatched(NinjaMailerJob::class)->sole()->nmo->mailable->code;
+        $form->set('email', 'second@merchant.invalid')->call('handleLogin', $code)->assertHasErrors('checkout');
+        $this->assertGuest('contact');
+        $this->assertDatabaseMissing('client_contacts', ['email' => 'second@merchant.invalid']);
+    }
+
+    private function subscriptionForm(string $component, string $parameter): Testable
+    {
+        $form = $this->purchaseForm($component, $parameter);
 
         if ($component === BillingPortalPurchasev2::class) {
             $form->set('data.0.recurring_qty', 1);

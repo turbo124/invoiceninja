@@ -79,16 +79,25 @@ fixtures to restore Invoice Ninja settings and clean up clients/quotes.
 
 ## Payment link sign-in
 
-Use a migrated, seeded local MySQL or MariaDB database named `invoiceninja_links_e2e`
-and built portal assets. Set the database credentials and host for this disposable
-database, including any numbered connection overrides. The spec starts a loopback
-PHP server, captures mail jobs, and isolates the cache and sessions per test.
-It leaves the fixture companies in the database for inspection.
+Use the configured local MySQL or MariaDB database and built portal assets. The
+spec starts a loopback PHP server, captures mail jobs, and isolates the cache and
+sessions per test. Each case creates its own account, company, contacts and
+subscription links with unique emails and names, so leftover rows from earlier
+runs do not collide with later results.
 
 ```sh
-DB_DATABASE=invoiceninja_links_e2e DB_DATABASE1=invoiceninja_links_e2e \
-PLAYWRIGHT_CHECKOUT_OTP=1 npm run test:e2e -- tests/e2e/client-portal-checkout-otp.spec.ts
+npm run test:e2e -- tests/e2e/client-portal-checkout-otp.spec.ts
 ```
+
+To step through individual checkout flows, open the spec in Playwright UI.
+
+```sh
+npm run test:e2e:ui -- tests/e2e/client-portal-checkout-otp.spec.ts
+```
+
+The expiry cases advance the test server clock by 11 minutes. The recovery
+cases archive only the contact created for that test. The locale and currency
+cases open the dashboard without query parameters to check the saved settings.
 
 ## Payment link checkout and fulfillment
 

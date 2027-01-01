@@ -9,6 +9,8 @@
         <h1 class="text-3xl font-medium">{{ ctrans('texts.contact') }}</h1>
     </div>
 
+    @include('billing-portal.v3.authentication.new-client-code')
+
     @if($state['initial_completed'] === false)
         <form wire:submit="initial">
             @csrf

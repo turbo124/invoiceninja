@@ -110,6 +110,8 @@ class ClientContact extends Authenticatable implements HasLocalePreference
 
     use Searchable;
 
+    public const PORTAL_EMAIL_RULES = ['bail', 'required', 'string', 'max:100', 'email:rfc'];
+
     /* Used to authenticate a contact */
     protected $guard = 'contact';
 
@@ -174,7 +176,6 @@ class ClientContact extends Authenticatable implements HasLocalePreference
         'custom_value2',
         'custom_value3',
         'custom_value4',
-        'email',
     ];
 
     public function searchableAs(): string
