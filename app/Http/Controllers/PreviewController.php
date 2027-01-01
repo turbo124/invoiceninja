@@ -321,6 +321,12 @@ class PreviewController extends BaseController
             return $this->mockEntity();
         }
 
+        $entity_obj = $invitation->{$entity_string};
+
+        if (! $entity_obj || ! $user->can('view', $entity_obj)) {
+            return response()->json(['message' => ctrans('texts.not_authorized')], 403);
+        }
+
         $design_object = json_decode(json_encode(request()->input('design')), true);
 
         if (! is_array($design_object)) {
@@ -337,7 +343,7 @@ class PreviewController extends BaseController
             // @todo Remove after next release - invitations have no client/vendor relation, these always resolve to false and are never read by the PDF pipeline
             // 'client' => $invitation->client ?? false,
             // 'vendor' => $invitation->vendor ?? false,
-            "{$entity_string}s" => [$invitation->{$entity_string}],
+            "{$entity_string}s" => [$entity_obj],
         ]);
 
         $ps->bootForPreviewDesign($requestDesign);

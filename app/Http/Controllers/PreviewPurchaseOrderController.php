@@ -89,6 +89,10 @@ class PreviewPurchaseOrderController extends BaseController
                 return $this->blankEntity();
             }
 
+            if (! auth()->user()->can('view', $entity_obj)) {
+                return response()->json(['message' => ctrans('texts.not_authorized')], 403);
+            }
+
             App::forgetInstance('translator');
             $t = app('translator');
             App::setLocale($entity_obj->company->locale());
@@ -196,6 +200,12 @@ class PreviewPurchaseOrderController extends BaseController
             return $this->mockEntity();
         }
 
+        $entity_obj = $invitation->purchase_order;
+
+        if (! $entity_obj || ! $user->can('view', $entity_obj)) {
+            return response()->json(['message' => ctrans('texts.not_authorized')], 403);
+        }
+
         $design_object = json_decode(json_encode(request()->input('design')), true);
 
         if (! is_array($design_object)) {
@@ -211,7 +221,7 @@ class PreviewPurchaseOrderController extends BaseController
         $ps = new PdfService($invitation, PdfService::PURCHASE_ORDER, [
             'client' => $invitation->client ?? false,
             'vendor' => $invitation->vendor ?? false,
-            "purchase_orders" => [$invitation->purchase_order],
+            "purchase_orders" => [$entity_obj],
         ]);
 
         $ps->bootForPreviewDesign($requestDesign);
