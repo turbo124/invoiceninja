@@ -21,6 +21,8 @@ use App\Models\RecurringInvoice;
 use App\Utils\Traits\MakesHash;
 use Illuminate\Validation\Rule;
 
+use Illuminate\Validation\Validator;
+
 class EntityEmailHistoryRequest extends Request
 {
     use MakesHash;
@@ -81,6 +83,24 @@ class EntityEmailHistoryRequest extends Request
         $this->replace($input);
     }
 
+    public function withValidator(Validator $validator)
+    {
+
+        $validator->after(function ($validator) {
+
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+           
+            if (auth()->user()->cannot('view', $this->getEntity())) {
+                $validator->errors()->add('entity_id', 'You are not authorized to view this entity.');
+            }
+           
+
+        });
+    }
+
     public function getEntity()
     {
         /** @var \App\Models\User $user */
@@ -91,7 +111,7 @@ class EntityEmailHistoryRequest extends Request
             'quote' => Quote::class,
             'credit' => Credit::class,
             'recurring_invoice' => RecurringInvoice::class,
-            // 'purchase_order' => PurchaseOrder::class,
+            'purchase_order' => PurchaseOrder::class,
             default => null,
         };
 
