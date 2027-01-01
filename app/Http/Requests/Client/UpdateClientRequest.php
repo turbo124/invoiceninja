@@ -68,6 +68,7 @@ class UpdateClientRequest extends Request
 
         $rules['e_invoice'] = ['sometimes','nullable', new ValidClientScheme()];
 
+        $rules['phone'] = 'bail|sometimes|nullable|string|max:191';
         $rules['settings'] = new ValidClientGroupSettingsRule();
         $rules['settings.invoice_filename_pattern'] = 'sometimes|nullable|string|max:150';
         $rules['settings.quote_filename_pattern'] = 'sometimes|nullable|string|max:150';

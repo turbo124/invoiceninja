@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\DataMapper\ClientSettings;
 use App\DataMapper\Tax\TaxModel;
+use App\Jobs\Mail\NinjaMailerJob;
+use Illuminate\Support\Facades\Bus;
 use App\Models\Country;
 use App\Models\Client;
 use App\Services\Client\ClientService;
@@ -327,16 +329,21 @@ class SubscriptionProductTaxPersistenceTest extends TestCase
         $this->client->settings = (object) ['inclusive_taxes' => true];
         $this->client->save();
         $email = $this->primary_contact->email;
-        \Illuminate\Support\Facades\Cache::put("subscriptions:otp:{$email}", '123456');
+        Bus::fake([NinjaMailerJob::class]);
         $count = Invoice::count();
 
-        Livewire::test(BillingPortalPurchasev2::class, [
+        $checkout = Livewire::test(BillingPortalPurchasev2::class, [
             'subscription_id' => $this->subscription->id, 'db' => config('database.default'),
         ])
             ->set('data.0.recurring_qty', 2)
             ->assertSet('float_amount_total', 234)
             ->set('email', $email)
-            ->call('handleLogin', '123456')
+            ->call('handleEmail')->assertHasNoErrors();
+
+        Bus::assertDispatchedTimes(NinjaMailerJob::class, 1);
+        $job = Bus::dispatched(NinjaMailerJob::class)->first();
+        $this->assertSame($email, $job->nmo->to_user->email);
+        $checkout->call('handleLogin', $job->nmo->mailable->code)
             ->assertSet('authenticated', true)
             ->assertSet('float_amount_total', 200);
 

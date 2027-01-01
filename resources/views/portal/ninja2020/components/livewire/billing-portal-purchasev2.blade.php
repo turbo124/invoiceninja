@@ -412,7 +412,10 @@
                         
                     </div>
 
-                    @if(!$email || $errors->has('email'))
+                    @error('checkout')
+                        <p class="validation validation-fail" role="alert">{{ $message }}</p>
+                    @enderror
+                    @if(!$authenticated && !$otpChallenge)
                     <form wire:submit="handleEmail" class="">
                     @csrf
                         <div class="mt-4">
@@ -431,93 +434,36 @@
                             @error("email") 
                             <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" role="alert">
                                 <span class="block sm:inline text-sm">{{ $message }} </span>
-                                <span class="absolute top-0 bottom-0 right-0 px-4 py-3">
                             </div>
                             @enderror
                         </div>
                     </form>
                     @endif
 
-                    @if($email && !$errors->has('email') && !$authenticated)
+                    @if($otpChallenge && !$authenticated)
                     <div class="w-full mx-auto text-center my-2">
                         <p class="w-full p-2">{{ ctrans('texts.otp_code_message', ['email' => $email])}}</p>
                     </div>
                     <div class="pb-6 px-6 w-80 mx-auto text-center">
-                        <form wire:submit="handleLogin" class="" x-data="otpForm()">
-                            <p class="mb-4"></p>
+                        <form wire:key="otp-{{ $otpChallenge }}" x-on:submit.prevent x-data="otpForm()">
                             <div class="flex justify-between">
-                              <!-- <template x-for="(input, index) in length" :key="index"> -->
-                                <input
-                                    id="0"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="0"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                                <input
-                                    id="1"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="1"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                                <input
-                                    id="2"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="2"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                                <input
-                                    id="3"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="3"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                                <input
-                                    id="4"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="4"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                                <input
-                                    id="5"
-                                    type="text"
-                                    maxlength="1"
-                                    class="border border-gray-500 w-10 h-10 text-center text-gray-700"
-                                    :x-ref="5"
-                                    x-on:input="handleInput($event)"
-                                    x-on:paste="handlePaste($event)"
-                                    x-on:keydown.backspace="$event.target.value || handleBackspace($event.target.getAttribute('x-ref'))"
-                                />
-                              <!-- </template> -->
+                                @for ($i = 0; $i < 6; $i++)
+                                    <input
+                                        type="text"
+                                        inputmode="numeric"
+                                        maxlength="1"
+                                        class="border border-gray-500 w-10 h-10 text-center text-gray-700"
+                                        x-on:input="handleInput($event)"
+                                        x-on:paste.prevent="handlePaste($event)"
+                                        x-on:keydown.backspace="if (!$event.target.value) $event.target.previousElementSibling?.focus()"
+                                    />
+                                @endfor
                             </div>
-                            
                         </form>
-                        @error("login") 
-                            <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" role="alert">
-                                <span class="block sm:inline">{{ $message }} </span>
-                                <span class="absolute top-0 bottom-0 right-0 px-4 py-3">
-                            </div>
-                        @enderror
                         <div class="flex w-full place-content-end mb-0 mt-6">
+                            <button type="button" wire:click="handleEmail" wire:loading.attr="disabled">
+                                {{ ctrans('texts.resend_code') }}
+                            </button>
                             <button wire:click="resetEmail" class="relative -ml-px inline-flex items-center space-x-1 rounded border border-red-900 bg-red-500 px-1 py-1 text-sm font-medium text-white-700 hover:bg-red-900 focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500">{{ ctrans('texts.reset') }}</button>
                         </div>
                     </div>
@@ -529,53 +475,31 @@
 <script>
     function otpForm() {
         return {
-            length: 6,
-            login: "",
-
-            handleInput(e) {
-                const input = e.target;
-
-                this.login = Array.from(Array(this.length), (element, i) => {
-                    return document.getElementById(i.toString()).value || '';
-                }).join("");
-
-                if (input.nextElementSibling && input.value) {
-                    input.nextElementSibling.focus();
-                    input.nextElementSibling.select();
+            handleInput(event) {
+                if (event.target.value) {
+                    event.target.nextElementSibling?.focus();
                 }
-
-                if(this.login.length == 6){
-                    this.$wire.handleLogin(this.login);
-                }
-
+                this.submitIfComplete(event.target.form);
             },
 
-            handlePaste(e) {
-                const paste = e.clipboardData.getData('text');
-                this.value = paste;
+            handlePaste(event) {
+                const digits = event.clipboardData.getData('text').trim();
+                if (!/^[0-9]{6}$/.test(digits)) return;
 
-                const inputs = Array.from(Array(this.length));
-
-                inputs.forEach((element, i) => {
-                    document.getElementById(i.toString()).value = paste[i] || '';
-                });
-
-                this.login = Array.from(Array(this.length), (element, i) => {
-                    return document.getElementById(i.toString()).value || '';
-                }).join("");
-
-                if(this.login.length == 6){
-                    this.$wire.handleLogin(this.login);
-                }
-
+                Array.from(event.target.form.elements).forEach((input, i) => input.value = digits[i]);
+                this.submitIfComplete(event.target.form);
             },
 
-            handleBackspace(e) {
-                const previous = parseInt(e, 10) - 1;
-                this.$refs[previous] && this.$refs[previous].focus();
-                this.$wire.loginValidation(); 
+            submitIfComplete(form) {
+                const code = Array.from(form.elements, input => input.value).join('');
+                if (code.length !== 6) return;
+
+                // Each retry starts empty so editing a digit cannot submit a partial correction.
+                form.reset();
+                form.elements[0].focus();
+                this.$wire.handleLogin(code);
             },
-      };
+        };
     }
 </script>
 </div>

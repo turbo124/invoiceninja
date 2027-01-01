@@ -16,16 +16,18 @@ use Livewire\Component;
 use App\Models\Subscription;
 use App\Models\ClientContact;
 use App\Utils\Traits\MakesHash;
-use App\Jobs\Mail\NinjaMailerJob;
+use App\Services\ClientPortal\CheckoutOtp;
 use Livewire\Attributes\Computed;
-use App\Mail\Subscription\OtpCode;
-use App\Jobs\Mail\NinjaMailerObject;
-use Illuminate\Support\Facades\Cache;
+use Livewire\Attributes\Locked;
 
 class Login extends Component
 {
     use MakesHash;
 
+    #[Locked]
+    public ?string $otpChallenge = null;
+
+    #[Locked]
     public string $subscription_id;
 
     public array $context;
@@ -34,7 +36,7 @@ class Login extends Component
 
     public ?string $password;
 
-    public ?int $otp;
+    public mixed $otp = null;
 
     public array $state = [
         'otp' => false, // Use as preference. E-mail/password or OTP.
@@ -46,7 +48,7 @@ class Login extends Component
     #[Computed]
     public function subscription()
     {
-        return Subscription::find($this->decodePrimaryKey($this->subscription_id));
+        return Subscription::findOrFail($this->decodePrimaryKey($this->subscription_id));
     }
 
     public function initial()
@@ -66,7 +68,8 @@ class Login extends Component
         $this->state['initial_completed'] = true;
 
         if ($this->state['otp']) {
-            return $this->withOtp();
+            $this->withOtp();
+            return;
         }
 
         return $this->withPassword();
@@ -93,61 +96,43 @@ class Login extends Component
         $this->dispatch('purchase.next');
     }
 
-    public function withOtp()
+    public function updatedEmail(): void
     {
-        $code = rand(100000, 999999);
-        $email_hash = "subscriptions:otp:{$this->email}";
-        $contact = auth()->guard('contact')->user();
-
-        Cache::put($email_hash, $code, 600);
-
-        $cc = new ClientContact();
-        $cc->email = $this->email;
-
-        $nmo = new NinjaMailerObject();
-        $nmo->mailable = new OtpCode($this->subscription()->company, $contact ?? null, $code);
-        $nmo->company = $this->subscription()->company;
-        $nmo->settings = $this->subscription()->company->settings;
-        $nmo->to_user = $cc;
-
-        NinjaMailerJob::dispatch($nmo);
-
-        if (app()->environment('local')) {
-            session()->flash('message', "[dev]: Your OTP is: {$code}");
+        if ($this->otpChallenge !== null) {
+            $this->otpChallenge = null;
+            $this->otp = null;
+            $this->state['otp_form'] = false;
+            $this->state['initial_completed'] = false;
         }
+    }
 
+    public function withOtp(): void
+    {
+        $this->resetErrorBag(['checkout', 'email']);
+        $this->state['login_form'] = false;
+        // Keep the first step available when issuance is declined.
+        $this->state['initial_completed'] = $this->otpChallenge !== null;
+        $this->otpChallenge = app(CheckoutOtp::class)->send(
+            $this->subscription(), $this->email ?? null, CheckoutOtp::LOGIN
+        );
+        $this->state['initial_completed'] = true;
+        $this->otp = null;
         $this->state['otp_form'] = true;
     }
 
-    public function handleOtp()
+    public function handleOtp(): void
     {
-        $this->validate([
-            'otp' => 'required|numeric|digits:6 ',
-            'email' => 'required|bail|email:rfc|exists:client_contacts,email',
-        ]);
+        $this->resetErrorBag('checkout');
+        $code = $this->otp;
+        $this->otp = null;
+        $contact = app(CheckoutOtp::class)->verify(
+            $this->subscription(), $this->email ?? null, CheckoutOtp::LOGIN, $this->otpChallenge, $code
+        );
+        $this->otpChallenge = null;
 
-        $code = Cache::get("subscriptions:otp:{$this->email}");
-
-        if ($this->otp != $code) { //loose comparison prevents edge cases
-            $errors = $this->getErrorBag();
-            $errors->add('otp', ctrans('texts.invalid_code'));
-
-            return;
-        }
-
-        $contact = ClientContact::where('email', $this->email)
-            ->where('company_id', $this->subscription()->company_id)
-            ->first();
-
-        if ($contact) {
-            auth()->guard('contact')->loginUsingId($contact->id, true);
-            $this->dispatch('update-csrf', token: csrf_token());
-
-            // $this->dispatch('purchase.context', property: 'contact', value: $contact);
-            $this->dispatch('purchase.next');
-
-            return;
-        }
+        auth()->guard('contact')->login($contact, true);
+        $this->dispatch('update-csrf', token: csrf_token());
+        $this->dispatch('purchase.next');
     }
 
     public function handlePassword()

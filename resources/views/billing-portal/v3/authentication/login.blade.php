@@ -9,6 +9,10 @@
         <h1 class="text-3xl font-medium">{{ ctrans('texts.contact') }}</h1>
     </div>
 
+    @error('checkout')
+        <p class="validation validation-fail" role="alert">{{ $message }}</p>
+    @enderror
+
     @if($state['initial_completed'] === false)
         <form wire:submit="initial">
             @csrf
@@ -73,6 +77,10 @@
         <div>
             <span class="input-label">{{ ctrans('texts.code') }}</span>
             <input wire:model="otp" type="text" class="input w-full" />
+
+            <button type="button" wire:click="withOtp" wire:loading.attr="disabled">
+                {{ ctrans('texts.resend_code') }}
+            </button>
 
             @error('otp')
             <p class="validation validation-fail block w-full" role="alert">

@@ -16,17 +16,20 @@ use Livewire\Component;
 use App\Models\Subscription;
 use App\Models\ClientContact;
 use App\Utils\Traits\MakesHash;
-use App\Jobs\Mail\NinjaMailerJob;
+use App\Services\ClientPortal\CheckoutOtp;
 use Livewire\Attributes\Computed;
-use App\Mail\Subscription\OtpCode;
-use App\Jobs\Mail\NinjaMailerObject;
-use Illuminate\Support\Facades\Cache;
+use Livewire\Attributes\Locked;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class RegisterOrLogin extends Component
 {
     use MakesHash;
 
+    #[Locked]
+    public ?string $otpChallenge = null;
+
+    #[Locked]
     public string $subscription_id;
 
     public array $context;
@@ -35,7 +38,7 @@ class RegisterOrLogin extends Component
 
     public ?string $password;
 
-    public ?int $otp;
+    public mixed $otp = null;
 
     public array $formData = [];
 
@@ -54,7 +57,7 @@ class RegisterOrLogin extends Component
     #[Computed]
     public function subscription()
     {
-        return Subscription::find($this->decodePrimaryKey($this->subscription_id));
+        return Subscription::findOrFail($this->decodePrimaryKey($this->subscription_id));
     }
 
     public function initial()
@@ -88,6 +91,8 @@ class RegisterOrLogin extends Component
     {
         $this->forgetVerifiedEmail();
 
+        $this->otpChallenge = null;
+        $this->otp = null;
         $this->state['login_form'] = false;
         $this->state['otp_form'] = false;
         $this->state['register_form'] = false;
@@ -99,6 +104,8 @@ class RegisterOrLogin extends Component
         $contact = $this->companyContact();
 
         if ($contact) {
+            $this->state['register_form'] = false;
+            $this->state['otp_form'] = false;
             return $this->state['login_form'] = true;
         }
 
@@ -130,71 +137,43 @@ class RegisterOrLogin extends Component
 
     public function withOtp(): void
     {
-        $contact = $this->accountContact();
-
-        if ($contact === null) {
+        $this->resetErrorBag(['checkout', 'email']);
+        $this->state['login_form'] = false;
+        $this->state['register_form'] = false;
+        // Keep the first step available when issuance is declined.
+        $this->state['initial_completed'] = $this->otpChallenge !== null;
+        $this->otpChallenge = app(CheckoutOtp::class)->send(
+            $this->subscription(), $this->email ?? null, CheckoutOtp::REGISTER
+        );
+        $this->otp = null;
+        $this->state['initial_completed'] = true;
+        $this->state['otp_form'] = $this->otpChallenge !== null;
+        if ($this->otpChallenge === null) {
             $this->registerForm();
-            return;
         }
-
-        $code = rand(100000, 999999);
-        $email_hash = "subscriptions:otp:{$this->email}";
-
-        Cache::put($email_hash, $code, 600);
-
-        $cc = new ClientContact();
-        $cc->email = $this->email;
-
-        $nmo = new NinjaMailerObject();
-        $nmo->mailable = new OtpCode($this->subscription()->company, $contact, $code);
-        $nmo->company = $this->subscription()->company;
-        $nmo->settings = $this->subscription()->company->settings;
-        $nmo->to_user = $contact;
-
-        NinjaMailerJob::dispatch($nmo);
-
-        if (app()->environment('local')) {
-            session()->flash('message', "[dev]: Your OTP is: {$code}");
-        }
-
-        $this->state['otp_form'] = true;
     }
 
     public function handleOtp(): void
     {
-        $this->validate([
-            'otp' => 'required|numeric|digits:6',
-        ]);
-
-        $code = Cache::get("subscriptions:otp:{$this->email}");
-
-        if ($this->otp != $code) { //loose comparison prevents edge cases
-            $errors = $this->getErrorBag();
-            $errors->add('otp', ctrans('texts.invalid_code'));
-
-            return;
-        }
-
-        $contact = $this->companyContact();
-
-        if ($contact) {
-            $this->completeLogin($contact);
-
-            return;
-        }
+        $this->resetErrorBag('checkout');
+        $code = $this->otp;
+        $this->otp = null;
+        $contact = app(CheckoutOtp::class)->verify(
+            $this->subscription(), $this->email ?? null, CheckoutOtp::REGISTER, $this->otpChallenge, $code
+        );
+        $this->otpChallenge = null;
 
         $this->state['otp_form'] = false;
-
-        if ($this->accountContact()) {
-            $this->rememberVerifiedEmail();
-
-            if (!$this->subscription()->registration_required) {
-                $this->loginNewGuest();
-
-                return;
-            }
+        if ((int) $contact->company_id === (int) $this->subscription()->company_id) {
+            $this->completeLogin($contact);
+            return;
         }
 
+        $this->rememberVerifiedEmail($contact);
+        if (!$this->subscription()->registration_required) {
+            $this->loginNewGuest();
+            return;
+        }
         $this->registerForm();
     }
 
@@ -304,21 +283,15 @@ class RegisterOrLogin extends Component
             $this->forgetVerifiedEmail();
         }
 
-        if ($contact = $this->companyContact()) {
-            if ($this->emailIsVerified()) {
-                $this->completeLogin($contact);
-            } elseif ($this->state['otp']) {
-                $this->withOtp();
-            } else {
-                $this->withPassword();
-            }
-
+        if ($this->companyContact()) {
+            $this->forgetVerifiedEmail();
+            $this->state['otp'] ? $this->withOtp() : $this->withPassword();
             return false;
         }
 
-        if ($this->accountContact() && !$this->emailIsVerified()) {
+        $source = $this->accountContact();
+        if ($source && !$this->emailIsVerified($source)) {
             $this->withOtp();
-
             return false;
         }
 
@@ -351,16 +324,26 @@ class RegisterOrLogin extends Component
             ->first();
     }
 
-    private function emailIsVerified(): bool
+    private function proofBinding(ClientContact $source): array
     {
-        return session($this->verifiedEmailKey()) === $this->subscription()->company->account_id . '|' . strtolower((string) $this->email);
+        $sub = $this->subscription();
+        return [session()->getId(), $sub->company->company_key, $sub->id, $source->company_id, $source->id,
+            Str::lower(trim($this->email)), $source->email];
     }
 
-    private function rememberVerifiedEmail(): void
+    private function emailIsVerified(ClientContact $source): bool
     {
-        session([
-            $this->verifiedEmailKey() => $this->subscription()->company->account_id . '|' . strtolower((string) $this->email),
-        ]);
+        $proof = session($this->verifiedEmailKey());
+        return is_array($proof) && $proof['until'] > now()->timestamp
+            && $proof['binding'] === $this->proofBinding($source);
+    }
+
+    private function rememberVerifiedEmail(ClientContact $source): void
+    {
+        session([$this->verifiedEmailKey() => [
+            'binding' => $this->proofBinding($source),
+            'until' => now()->timestamp + 600,
+        ]]);
     }
 
     private function forgetVerifiedEmail(): void
@@ -370,7 +353,7 @@ class RegisterOrLogin extends Component
 
     private function verifiedEmailKey(): string
     {
-        return 'billing_portal.verified_email';
+        return 'billing_portal.checkout_registration';
     }
 
     private function completeLogin(ClientContact $contact): void

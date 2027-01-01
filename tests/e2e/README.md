@@ -77,6 +77,19 @@ run on a dedicated Redis queue in a fresh worker with one ImageMagick thread.
 It archives its generated provider documents after each case and uses the portal
 fixtures to restore Invoice Ninja settings and clean up clients/quotes.
 
+## Payment link sign-in
+
+Use a migrated, seeded local MySQL or MariaDB database named `invoiceninja_links_e2e`
+and built portal assets. Set the database credentials and host for this disposable
+database, including any numbered connection overrides. The spec starts a loopback
+PHP server, captures mail jobs, and isolates the cache and sessions per test.
+It leaves the fixture companies in the database for inspection.
+
+```sh
+DB_DATABASE=invoiceninja_links_e2e DB_DATABASE1=invoiceninja_links_e2e \
+PLAYWRIGHT_CHECKOUT_OTP=1 npm run test:e2e -- tests/e2e/client-portal-checkout-otp.spec.ts
+```
+
 ## Payment link checkout and fulfillment
 
 `client-portal-payment-link-credits.spec.ts` drives the payment link in Chromium.

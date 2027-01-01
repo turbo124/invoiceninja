@@ -91,6 +91,7 @@ class StoreClientRequest extends Request
         $rules['country_id'] = 'integer|nullable|exists:countries,id';
         $rules['group_settings_id'] = ['bail','nullable','sometimes', Rule::exists('group_settings', 'id')->where('company_id', $user->company()->id)];
 
+        $rules['phone'] = 'bail|sometimes|nullable|string|max:191';
         $rules['custom_value1'] = ['bail','nullable','sometimes',function ($attribute, $value, $fail) {
             if (is_array($value)) {
                 $fail("The $attribute must not be an array.");
