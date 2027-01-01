@@ -59,6 +59,17 @@ class RouteRateLimiterTest extends TestCase
         $this->assertSame('user@gmail.com', $this->keyFor($limits[1]));
     }
 
+    public function test_portal_password_request_limits_to_one_per_ip_per_minute(): void
+    {
+        $limits = $this->resolveLimits('portal-password-request', Request::create('/client/password/reset', 'GET', [], [], [], [
+            'REMOTE_ADDR' => '203.0.113.17',
+        ]));
+
+        $this->assertCount(1, $limits);
+        $this->assertSame(1, $limits[0]->maxAttempts);
+        $this->assertSame('203.0.113.17', $this->keyFor($limits[0]));
+    }
+
     public function test_portal_auth_adds_email_limit_when_email_is_present(): void
     {
         $limits = $this->resolveLimits('portal-auth', Request::create('/client/password/email', 'POST', [

@@ -156,6 +156,10 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(15)->by($request->ip());
         });
 
+        RateLimiter::for('portal-password-request', function (Request $request) {
+            return Limit::perMinute(1)->by($request->ip());
+        });
+
         RateLimiter::for('portal-otp-entry', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
         });
