@@ -27,6 +27,7 @@ use App\Livewire\BillingPortal\Authentication\Login;
 use App\Livewire\BillingPortal\Authentication\Register;
 use App\Livewire\BillingPortal\Authentication\RegisterOrLogin;
 use Livewire\Attributes\Locked;
+use Illuminate\Support\Arr;
 
 class Purchase extends Component
 {
@@ -68,19 +69,33 @@ class Purchase extends Component
 
     public array $steps = [];
 
+    #[Locked]
     public array $context = [];
 
     #[On('purchase.context')]
     public function handleContext(string $property, $value): self
     {
+        $allowed = match ($property) {
+            'bundle', 'contact' => is_array($value) && !array_filter(Arr::flatten($value), 'is_object'),
+            'client_id', 'valid_coupon', 'form.company_gateway_id', 'form.payment_method_id',
+            'form.invoice_hashed_id', 'form.payable_amount' => is_scalar($value),
+            'quantity' => is_numeric($value),
+            default => is_numeric($value)
+                && preg_match('/\Abundle\.(?:optional_)?(?:one_time|recurring)_products\.[A-Za-z0-9]+\.quantity\z/', $property),
+        };
+    
+        if (!$allowed) {
+            return $this;
+        }
+    
         $clone = $this->context;
-
-        data_set($this->context, $property, $value);
-
+    
+        Arr::set($this->context, $property, $value);
+    
         if ($clone !== $this->context) {
             $this->id = Str::uuid();
         }
-
+    
         return $this;
     }
 
@@ -175,12 +190,13 @@ class Purchase extends Component
 
         $this->id = Str::uuid();
 
-        $this
-            ->handleContext('hash', $this->hash)
-            ->handleContext('quantity', 1)
-            ->handleContext('request_data', $this->request_data)
-            ->handleContext('campaign', $this->campaign)
-            ->handleContext('subcription_id', $this->subscription_id);
+        $this->context = [
+            'hash' => $this->hash,
+            'quantity' => 1,
+            'request_data' => $this->request_data,
+            'campaign' => $this->campaign,
+            'subcription_id' => $this->subscription_id,
+        ];
     }
 
     public function render()

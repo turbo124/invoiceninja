@@ -198,7 +198,10 @@ class CheckoutContactTest extends TestCase
         Livewire::test(Purchase::class, [
             'subscription_id' => $this->subscription()->hashed_id, 'db' => $this->company->db,
             'request_data' => [], 'hash' => 'purchase-test', 'campaign' => null,
-        ])->dispatch('purchase.context', property: 'form', value: $context)
+        ])    ->dispatch('purchase.context', property: 'form.company_gateway_id', value: $context['company_gateway_id'])
+        ->dispatch('purchase.context', property: 'form.payment_method_id', value: $context['payment_method_id'])
+        ->dispatch('purchase.context', property: 'form.invoice_hashed_id', value: $context['invoice_hashed_id'])
+        ->dispatch('purchase.context', property: 'form.payable_amount', value: $context['payable_amount'])
             ->dispatch('purchase.context', property: 'contact', value: $contact)
             ->dispatch('purchase.forward', component: Submit::class)
             ->assertSeeHtml('name="payable_invoices[0][amount]" value="10.00"')
