@@ -366,7 +366,11 @@ class CompanyTransformer extends EntityTransformer
     {
         $transformer = new WebhookTransformer($this->serializer, $this->user);
 
-        return $this->includeCollection($company->webhooks, $transformer, Webhook::class);
+        return $this->includeAuthorizedCollection(
+            $this->user ? $company->webhooks : collect(),
+            $transformer,
+            Webhook::class
+        );
     }
 
     public function includeActivities(Company $company)
@@ -530,7 +534,13 @@ class CompanyTransformer extends EntityTransformer
     {
         $transformer = new SystemLogTransformer($this->serializer, $this->user);
 
-        return $this->includeCollection($company->system_logs, $transformer, SystemLog::class);
+        return $this->includeCollection(
+            $this->user?->isAdmin() && $this->user->companyId() === $company->id
+                ? $company->system_logs
+                : collect(),
+            $transformer,
+            SystemLog::class
+        );
     }
 
     public function includeSubscriptions(Company $company)

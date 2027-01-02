@@ -13,6 +13,7 @@ use App\DataMapper\CompanySettings;
 use App\Factory\CompanyGatewayFactory;
 use App\Factory\CompanyUserFactory;
 use App\Factory\GroupSettingFactory;
+use App\Factory\WebhookFactory;
 use App\Http\Controllers\AccountController;
 use App\Http\Requests\Account\CreateAccountRequest;
 use App\Models\Account;
@@ -23,6 +24,7 @@ use App\Models\CompanyToken;
 use App\Models\CompanyUser;
 use App\Models\Document;
 use App\Models\Invoice;
+use App\Models\SystemLog;
 use App\Models\TaxRate;
 use App\Models\User;
 use App\Transformers\AuthenticatedCompanyUserTransformer;
@@ -608,6 +610,53 @@ class CompanyResponseScopeTest extends TestCase
         $this->putJson($url, ['config' => '{"apiKey":"replacement"}'])->assertUnauthorized();
         $this->postJson($url.'/clone')->assertUnauthorized();
         $this->assertSame('company-scope-secret-0', $gateway->fresh()->getConfig()->apiKey);
+    }
+
+    public static function webhookAccessCases(): array
+    {
+        return [
+            'restricted member' => [false, '', false],
+            'webhook viewer' => [false, 'view_webhook', true],
+            'view all' => [false, 'view_all', true],
+            'admin' => [true, '', true],
+        ];
+    }
+
+    #[DataProvider('webhookAccessCases')]
+    public function testCompanyAndRefreshRespectWebhookAndLogAccess(bool $is_admin, string $permissions, bool $can_view_all_webhooks): void
+    {
+        $this->createFixture($is_admin);
+        $company = $this->companies[0];
+        CompanyUser::where('company_id', $company->id)->where('user_id', $this->user->id)
+            ->update(['permissions' => $permissions]);
+
+        $webhook = WebhookFactory::create($company->id, $this->owner->id);
+        $webhook->headers = ['Authorization' => 'owner-webhook-secret'];
+        $webhook->save();
+        $owned_webhook = WebhookFactory::create($company->id, $this->user->id);
+        $owned_webhook->headers = ['Authorization' => 'member-webhook-secret'];
+        $owned_webhook->save();
+        $system_log = SystemLog::create([
+            'company_id' => $company->id, 'user_id' => $this->user->id,
+            'category_id' => SystemLog::CATEGORY_WEBHOOK, 'event_id' => SystemLog::EVENT_WEBHOOK_SUCCESS,
+            'type_id' => SystemLog::TYPE_WEBHOOK_RESPONSE, 'log' => ['body' => 'private-log-body'],
+        ]);
+        $this->records[0] += compact('webhook', 'owned_webhook', 'system_log');
+
+        $this->withHeaders(['X-API-SECRET' => config('ninja.api_secret'), 'X-API-TOKEN' => $this->tokens[0]]);
+        foreach (['array', 'json'] as $serializer) {
+            $parameters = ['updated_at' => 0, 'serializer' => $serializer];
+            foreach ([
+                'company' => $this->getJson('/api/v1/companies/'.$company->hashed_id.'?include=webhooks,system_logs&serializer='.$serializer),
+                'refresh' => $this->requestBootstrap('refresh', false, $parameters),
+                'refresh_react' => $this->requestBootstrap('refresh_react', true, $parameters),
+            ] as $endpoint => $response) {
+                $content = $response->assertOk()->getContent();
+                $this->assertStringContainsString('member-webhook-secret', $content, "$endpoint $serializer");
+                $this->assertSame($can_view_all_webhooks, str_contains($content, 'owner-webhook-secret'), "$endpoint $serializer");
+                $this->assertSame($is_admin, str_contains($content, 'private-log-body'), "$endpoint $serializer");
+            }
+        }
     }
 
     public static function frontends(): array
