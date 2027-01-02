@@ -887,13 +887,17 @@ class Invoice extends BaseModel
         return $reminder_schedule;
     }
 
+    public function getPaymentSchedule(): ?Scheduler
+    {
+        return Scheduler::where('company_id', $this->company_id)
+            ->where('template', 'payment_schedule')
+            ->where('parameters->invoice_id', $this->hashed_id)
+            ->first();
+    }
+
     public function paymentSchedule(bool $formatted = false): mixed
     {
-
-        $schedule = \App\Models\Scheduler::where('company_id', $this->company_id)
-                            ->where('template', 'payment_schedule')
-                            ->where('parameters->invoice_id', $this->hashed_id)
-                            ->first();
+        $schedule = $this->getPaymentSchedule();
 
         if (! $schedule) {
 
@@ -936,10 +940,7 @@ class Invoice extends BaseModel
 
     public function paymentScheduleInterval(): string
     {
-        $schedule = \App\Models\Scheduler::where('company_id', $this->company_id)
-                            ->where('template', 'payment_schedule')
-                            ->where('parameters->invoice_id', $this->hashed_id)
-                            ->first();
+        $schedule = $this->getPaymentSchedule();
 
         if (!$schedule) {
             return '';
@@ -962,10 +963,7 @@ class Invoice extends BaseModel
 
     public function paymentScheduleCount(): string
     {
-        $schedule = \App\Models\Scheduler::where('company_id', $this->company_id)
-                            ->where('template', 'payment_schedule')
-                            ->where('parameters->invoice_id', $this->hashed_id)
-                            ->first();
+        $schedule = $this->getPaymentSchedule();
 
         if (!$schedule) {
             return '';
