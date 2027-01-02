@@ -631,6 +631,7 @@ class CompanyResponseScopeTest extends TestCase
             ->update(['permissions' => $permissions]);
 
         $webhook = WebhookFactory::create($company->id, $this->owner->id);
+        $webhook->target_url = 'https://owner-webhook.example.test';
         $webhook->headers = ['Authorization' => 'owner-webhook-secret'];
         $webhook->save();
         $owned_webhook = WebhookFactory::create($company->id, $this->user->id);
@@ -644,18 +645,33 @@ class CompanyResponseScopeTest extends TestCase
         $this->records[0] += compact('webhook', 'owned_webhook', 'system_log');
 
         $this->withHeaders(['X-API-SECRET' => config('ninja.api_secret'), 'X-API-TOKEN' => $this->tokens[0]]);
-        foreach (['array', 'json'] as $serializer) {
-            $parameters = ['updated_at' => 0, 'serializer' => $serializer];
-            foreach ([
-                'company' => $this->getJson('/api/v1/companies/'.$company->hashed_id.'?include=webhooks,system_logs&serializer='.$serializer),
-                'refresh' => $this->requestBootstrap('refresh', false, $parameters),
-                'refresh_react' => $this->requestBootstrap('refresh_react', true, $parameters),
-            ] as $endpoint => $response) {
-                $content = $response->assertOk()->getContent();
-                $this->assertStringContainsString('member-webhook-secret', $content, "$endpoint $serializer");
-                $this->assertSame($can_view_all_webhooks, str_contains($content, 'owner-webhook-secret'), "$endpoint $serializer");
-                $this->assertSame($is_admin, str_contains($content, 'private-log-body'), "$endpoint $serializer");
-            }
+        $url = '/api/v1/companies/'.$company->hashed_id.'?include=webhooks,system_logs';
+        foreach ([
+            'company' => $this->getJson($url),
+            'company JSON:API' => $this->getJson($url.'&serializer=json'),
+            'refresh' => $this->requestBootstrap('refresh', false, ['updated_at' => 0]),
+            'refresh_react' => $this->requestBootstrap('refresh_react', true, ['updated_at' => 0]),
+        ] as $endpoint => $response) {
+            $content = $response->assertOk()->getContent();
+            $this->assertStringContainsString('member-webhook-secret', $content, $endpoint);
+            $this->assertSame($can_view_all_webhooks, str_contains($content, 'owner-webhook.example.test'), $endpoint);
+            $this->assertSame($can_view_all_webhooks, str_contains($content, 'owner-webhook-secret'), $endpoint);
+            $this->assertSame($is_admin, str_contains($content, 'private-log-body'), $endpoint);
+        }
+    }
+
+    public function testWebhookAndLogIncludesRequireAUserInTheActiveCompany(): void
+    {
+        $this->createFixture();
+        $this->requestBootstrap('refresh')->assertOk();
+        $company = $this->companies[1];
+        $company->setRelation('webhooks', collect([WebhookFactory::create($company->id, $this->user->id)]));
+        $company->setRelation('system_logs', collect([new SystemLog(['company_id' => $company->id])]));
+
+        foreach ([null, $this->user] as $user) {
+            $transformer = new CompanyTransformer('array', $user);
+            $this->assertEmpty($transformer->includeWebhooks($company)->getData());
+            $this->assertEmpty($transformer->includeSystemLogs($company)->getData());
         }
     }
 
