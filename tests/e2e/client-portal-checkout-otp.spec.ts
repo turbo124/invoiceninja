@@ -33,7 +33,7 @@ const test = base.extend<{ checkout: Checkout; scenario: Scenario }>({
             ...process.env, APP_ENV: 'local', APP_URL: origin, CHECKOUT_TEST_DIR: directory,
             CHECKOUT_SCENARIO: scenario,
             APP_CONFIG_CACHE: join(directory, 'config.php'), APP_ROUTES_CACHE: join(directory, 'routes.php'),
-            CACHE_DRIVER: 'file', LIMITER_DRIVER: 'file', SESSION_DRIVER: 'file', SESSION_DOMAIN: 'null',
+            CACHE_DRIVER: 'file', LIMITER_DRIVER: 'file', SESSION_DRIVER: 'file', SESSION_DOMAIN: 'null', SESSION_SAME_SITE: 'lax',
             SESSION_SECURE_COOKIE: 'false', NINJA_ENVIRONMENT: 'selfhost', MULTI_DB_ENABLED: 'false',
             QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array', BCRYPT_ROUNDS: '4',
         };

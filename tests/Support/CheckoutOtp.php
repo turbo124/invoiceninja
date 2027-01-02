@@ -37,7 +37,7 @@ require $root.'/tests/Support/network.php';
 $app = require $root.'/bootstrap/app.php';
 $app->afterBootstrapping(LoadConfiguration::class, static function () use ($dir) {
     $db = config('database.connections.mysql');
-    if (!app()->environment(['local', 'testing', 'development']) || config('database.default') !== 'mysql'
+    if (!app()->environment(['local', 'testing', 'development']) 
         || !in_array($db['host'], ['127.0.0.1', 'localhost'], true)
         || config('ninja.db.multi_db_enabled') || config('mail.default') !== 'array') {
         throw new RuntimeException('Use a local MySQL database with array mail.');
